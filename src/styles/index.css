@@ -1,0 +1,530 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ------------------------------------------------------------------ 设计令牌
+   取色参考：浅紫玻璃拟态工作台（冷白画布 + 淡紫渐变面板 + 白色毛玻璃卡片，
+   单一紫罗兰强调色）。所有主题只切换 accent 与极光色相，不改表面层级。 */
+:root {
+  --canvas: #dfe2f2;
+  --panel: #f3f4fa;
+  --glass: rgba(255, 255, 255, 0.6);
+  --glass-strong: rgba(255, 255, 255, 0.82);
+  --glass-line: rgba(255, 255, 255, 0.86);
+  --line: rgba(104, 112, 166, 0.2);
+  --line-strong: rgba(104, 112, 166, 0.32);
+
+  --ink: #14151c;
+  --ink-2: #5d6377;
+  --ink-3: #8b90a2;
+
+  --accent: #6e5bf0;
+  --accent-deep: #4b3bc4;
+  --accent-soft: rgba(110, 91, 240, 0.12);
+  --accent-glow: rgba(110, 91, 240, 0.5);
+  --accent-2: #9b8cff;
+
+  --hue-a: 250;
+  --hue-b: 214;
+
+  /* 歌词扫色用的两个端点（background-clip:text 一层字方案） */
+  --lyric-sung: var(--accent-deep);          /* 已唱：深紫 */
+  --lyric-base: rgba(139, 144, 162, 0.4);    /* 未唱：浅灰（= ink-3/40） */
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root,
+#lyrics-root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display",
+    "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "ss01";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+  background-color: var(--canvas);
+}
+
+/* ------------------------------------------------------------------ 画布 */
+.aurora-canvas {
+  position: relative;
+  isolation: isolate;
+  background:
+    radial-gradient(80% 55% at 12% -8%, #fdfdff 0%, rgba(253, 253, 255, 0) 55%),
+    radial-gradient(70% 60% at 92% 4%, #e2e4fb 0%, rgba(226, 228, 251, 0) 50%),
+    radial-gradient(90% 60% at 46% 104%, #bcc4e6 0%, rgba(188, 196, 230, 0) 62%),
+    linear-gradient(162deg, #eceef9 0%, #e0e3f3 42%, #cdd3ec 100%);
+}
+
+.aurora-blob {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(60px);
+  opacity: 0.55;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* ------------------------------------------------------------------ 玻璃层 */
+@layer components {
+  .glass {
+    background: linear-gradient(
+      158deg,
+      rgba(255, 255, 255, 0.82) 0%,
+      rgba(255, 255, 255, 0.58) 52%,
+      rgba(255, 255, 255, 0.66) 100%
+    );
+    border: 1px solid var(--glass-line);
+    box-shadow:
+      0 28px 60px -34px rgba(46, 50, 110, 0.5),
+      0 2px 10px -6px rgba(46, 50, 110, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(26px) saturate(140%);
+  }
+
+  .glass-soft {
+    background: linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.5) 0%,
+      rgba(255, 255, 255, 0.26) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    backdrop-filter: blur(16px) saturate(125%);
+  }
+
+  .glass-deep {
+    background: linear-gradient(150deg, #d9ddf4 0%, #c6cdee 52%, #b3bce6 100%);
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    box-shadow:
+      0 30px 70px -38px rgba(48, 50, 120, 0.62),
+      inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  }
+
+  .hairline {
+    border: 1px solid var(--line);
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--ink-2);
+    background: rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    transition: background 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .pill[data-active="true"] {
+    color: #fff;
+    background: linear-gradient(180deg, #2b2d3a, #191a22);
+    border-color: transparent;
+    box-shadow: 0 10px 22px -12px rgba(20, 21, 28, 0.7);
+  }
+
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 14px;
+    color: var(--ink-2);
+    transition: background 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .icon-btn:hover {
+    background: rgba(255, 255, 255, 0.7);
+    color: var(--ink);
+  }
+  .icon-btn:active {
+    transform: scale(0.94);
+  }
+  .icon-btn[data-active="true"] {
+    color: var(--accent-deep);
+    background: rgba(255, 255, 255, 0.86);
+    box-shadow: 0 8px 18px -12px rgba(60, 64, 130, 0.6);
+  }
+
+  .press {
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
+  }
+  .press:active {
+    transform: scale(0.96);
+  }
+
+  .chip-accent {
+    color: var(--accent-deep);
+    background: var(--accent-soft);
+  }
+}
+
+/* ------------------------------------------------------------------ 顶栏按钮 */
+.titlebar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  transition: background 0.2s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease,
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.titlebar-btn:hover {
+  background: rgba(255, 255, 255, 0.66);
+  color: var(--ink);
+}
+.titlebar-btn:active {
+  transform: scale(0.93);
+}
+
+/* ------------------------------------------------------------------ 滚动条 */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 126, 180, 0.35) transparent;
+}
+.scroll-thin::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  background: rgba(122, 128, 182, 0.28);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.scroll-thin::-webkit-scrollbar-thumb:hover {
+  background: rgba(110, 91, 240, 0.45);
+  background-clip: padding-box;
+}
+.scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 右键菜单的二级子菜单：portal 到 body 后无法用 framer-motion 的进出场
+   （AnimatePresence 会把 portal 子节点当成无 key 节点吞掉），改用 CSS 过渡 */
+.submenu-pop {
+  animation: submenu-in 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes submenu-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* 歌单胶囊横向条：极细滚动条，平时几乎看不见，hover 才明显 —— 
+   既要"看得出还能滚"，又不能占掉本就很窄的面板高度 */
+.chip-strip {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.chip-strip:hover {
+  scrollbar-color: rgba(122, 128, 182, 0.4) transparent;
+}
+.chip-strip::-webkit-scrollbar {
+  height: 4px;
+}
+.chip-strip::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+.chip-strip:hover::-webkit-scrollbar-thumb {
+  background: rgba(122, 128, 182, 0.4);
+}
+.chip-strip::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 定高滚动区（例如设置里的输出设备列表）。
+   与 .dialog-scroll 的区别：这里不需要常驻条也能看出"切在框内"，
+   但 overlay 滚动条平时不现身会让用户以为列表就是这几个 —— 所以单独画一根。 */
+.scroll-box {
+  scrollbar-width: thin;
+  position: relative;
+}
+.scroll-box::-webkit-scrollbar {
+  width: 6px;
+}
+.scroll-box::-webkit-scrollbar-thumb {
+  background: rgba(122, 128, 182, 0.34);
+  border-radius: 999px;
+}
+.scroll-box::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 弹窗正文区：内容超长时滚动。
+   刻意**不写** scrollbar-width —— Chromium 一旦识别到标准属性就切成
+   overlay 滚动条（悬停才现身），长表单看起来就像被硬切开，没有"还有内容"的暗示。
+   只留 -webkit 规则 → 经典常驻滚动条，占 8px，随时看得见。 */
+.dialog-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.dialog-scroll::-webkit-scrollbar-thumb {
+  background: rgba(122, 128, 182, 0.3);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.dialog-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(110, 91, 240, 0.45);
+  background-clip: padding-box;
+}
+.dialog-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------------------------------------------------------- 锚点液体感浮层
+   transform-origin 由 JS 写成 --ox/--oy（触发按钮中心，允许落在元素外侧）。
+   展开用 overshoot，收起用"先加速后急收"；border-radius 26↔20 模拟口子撑开；
+   opacity 与 scale 错峰 —— 展开先亮、收起后淡。 */
+.anchor-pop {
+  position: fixed;
+  transform-origin: var(--ox, 50%) var(--oy, 100%);
+  /* 常态圆角 = 设置弹窗的 rounded-panel(34px)，从牌面到"收束"都在这一档上过渡 */
+  border-radius: 34px;
+  will-change: transform, opacity, filter;
+  transition:
+    transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 300ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    filter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.anchor-pop[data-phase="out"] {
+  transform: scale(0.62);
+  opacity: 0;
+  border-radius: 44px;
+  filter: blur(2px);
+  /* 收起：形状 260ms 收完，透明度晚 70ms 才降、150ms 结束 → 先缩后淡 */
+  transition:
+    transform 260ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 150ms cubic-bezier(0.4, 0, 1, 1) 70ms,
+    border-radius 260ms cubic-bezier(0.4, 0, 1, 1),
+    filter 200ms cubic-bezier(0.4, 0, 1, 1) 40ms;
+}
+
+/* ---------------------------------------------------------- 居中模态弹窗
+   🔴 目标：与音效弹窗（`.anchor-pop`）**同一套动效节奏**。
+
+   音效弹窗"顺滑"的核心是两点：
+     ① scale 大幅收缩到 0.62 —— 形状明显"收进去"，不是小幅位移
+     ② opacity 与 transform **错峰** —— 展开 opacity 先完成，
+        收起 opacity 延迟 70ms 才开始降 → 「先缩、后淡」的有序感
+
+   🔴 为什么这里不敢照抄 `border-radius` 和 `filter: blur()`：
+      实测（2026-12-12）加了这两个属性的过渡后，WebView2 里动画
+      **跑到 0.93 就冻结**、`transitionend` 一次都不触发，弹窗只能靠
+      420ms 保险丝硬卸 —— 看起来就是"瞬间消失"。
+      原因：`rounded-panel` 已经是 Tailwind 的 border-radius 工具类，
+      再叠加过渡会互相打架；`filter` 又把元素提成独立合成层，
+      两者叠加触发了渲染冻结。
+      音效弹窗能用是因为它的圆角是自己写的（非工具类）。
+
+      结论：**只过渡 transform + opacity**（都是合成层属性，最稳），
+      收缩幅度照抄 0.62 + 错峰节奏照抄，视觉上已经足够"顺滑"。
+
+   卸载靠原生 transitionend（在 Dialog.tsx 里挂），不用动画库、不用定时器猜时长。 */
+.dlg-scrim {
+  opacity: 0;
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dlg-scrim[data-phase="in"] {
+  opacity: 1;
+}
+/* 遮罩与面板同步：展开先淡入（比形状略早），收起跟着形状一起淡出 */
+.dlg-scrim[data-phase="out"] {
+  opacity: 0;
+  transition: opacity 260ms cubic-bezier(0.4, 0, 1, 1) 40ms;
+}
+
+.dlg-panel {
+  /* 🔴 transform-origin 由 JS 写成 --ox/--oy = 触发按钮中心的相对坐标。
+     这是"从按钮长出来、往按钮缩回去"的关键，与 .anchor-pop 同一套做法。
+     origin 允许落在元素外（按钮在弹窗外侧），CSS 支持这种写法。 */
+  transform-origin: var(--ox, 50%) var(--oy, 50%);
+  /* 展开起点：照 .anchor-pop 的 out 态 */
+  opacity: 0;
+  transform: scale(0.62);
+  will-change: transform, opacity;
+  transition:
+    transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dlg-panel[data-phase="in"] {
+  opacity: 1;
+  transform: scale(1);
+}
+.dlg-panel[data-phase="out"] {
+  opacity: 0;
+  transform: scale(0.62);
+  /* 收起：形状 260ms 收完，透明度晚 70ms 才降、150ms 结束 → 先缩后淡 */
+  transition:
+    transform 260ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 150ms cubic-bezier(0.4, 0, 1, 1) 70ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dlg-scrim,
+  .dlg-scrim[data-phase="out"],
+  .dlg-panel,
+  .dlg-panel[data-phase="out"] {
+    transition-duration: 1ms;
+    transition-delay: 0ms;
+  }
+}
+
+/* 遮罩与弹窗同步：展开先淡入（比形状略早），收起跟着形状一起淡出 */
+.anchor-scrim {
+  opacity: 0;
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.anchor-scrim[data-phase="in"] {
+  opacity: 1;
+}
+.anchor-scrim[data-phase="out"] {
+  opacity: 0;
+  transition: opacity 260ms cubic-bezier(0.4, 0, 1, 1) 40ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anchor-pop,
+  .anchor-pop[data-phase="out"],
+  .anchor-scrim,
+  .anchor-scrim[data-phase="out"] {
+    transition-duration: 1ms;
+    transition-delay: 0ms;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;}
+
+/* ------------------------------------------------------------------ 滑块 */
+input[type="range"].slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"].slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--range-track, rgba(120, 126, 180, 0.22));
+}
+input[type="range"].slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4.5px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 3px 8px -2px rgba(40, 44, 100, 0.4), 0 0 0 1px rgba(110, 91, 240, 0.18);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+/* 默认不透明太低的滑块轨道也要给出底色，否则「音乐滑动条也没有」 */
+input[type="range"].slider {
+  background-color: transparent;
+}
+input[type="range"].slider:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 4px 12px -2px rgba(40, 44, 100, 0.45), 0 0 0 3px var(--accent-soft);
+}
+input[type="range"].slider:active::-webkit-slider-thumb {
+  transform: scale(1.02);
+}
+
+/* ------------------------------------------------------------------ 其他 */
+.text-balance {
+  text-wrap: balance;
+}
+
+.stage-bg {
+  background:
+    radial-gradient(85% 70% at 22% 18%, rgba(255, 255, 255, 0.9), transparent 62%),
+    linear-gradient(150deg, #eceef9, #dcdfef 60%, #cfd5ee);
+}
+
+.album-art {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.album-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(80% 60% at 22% 12%, rgba(255, 255, 255, 0.55), transparent 60%);
+  pointer-events: none;
+}
+
+/* 桌面歌词窗口 */
+.lyrics-body {
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+/**
+ * 桌面歌词玻璃卡片。
+ *
+ * 底色/描边/投影/模糊全部由内联 style 按「背景透明度」算：
+ * 透明度拉到 0 时必须是**完全透明**（连边框和投影一起消失），只剩字。
+ * 这里只留不会跟透明度打架的东西 —— 圆角裁剪。
+ * 特别注意**不要**在这里写 backdrop-filter：它会让卡片区域永远有一层雾，
+ * 0% 时也照样糊住壁纸，看着就是"背景不干净"。
+ */
+.lyric-glass {
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+@keyframes float-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

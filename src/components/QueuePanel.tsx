@@ -1,0 +1,804 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsUpDown,
+  Disc3,
+  ListMusic,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  FolderSearch,
+  FileMusic,
+  Sparkles,
+  X,
+  FileX2,
+} from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { createPortal } from "react-dom";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { useMemo, useState, useEffect, useRef } from "react";
+import { api } from "@/lib/api";
+import { formatTime } from "@/lib/format";
+import { LIBRARY_ID, type Song } from "@/lib/types";
+import { useApp } from "@/store/app";
+import { usePlayer } from "@/store/player";
+import { useSettings } from "@/store/settings";
+import { toast } from "@/store/toast";
+import { cn } from "@/lib/utils";
+import { Button } from "./ui/Button";
+import { Dialog } from "./ui/Dialog";
+import { useContextMenu } from "./ui/ContextMenu";
+import { SongAvatar, useHasCover } from "./AlbumArt";
+import { DeleteLocalDialog } from "./DeleteLocalDialog";
+
+const MAX_ROWS = 400;
+
+/** 表头可点排序的列。`null` = 保持导入顺序（默认，不排序）。 */
+type SortKey = "title" | "artist" | "duration";
+interface SortState {
+  key: SortKey | null;
+  /** true = 升序（A→Z / 短→长），false = 降序 */
+  asc: boolean;
+}
+
+export function QueuePanel({
+  onOpenDownload,
+  onOpenEnrich,
+}: {
+  /** 传回触发按钮本身，弹窗以它为锚点「长出来 / 缩回去」 */
+  onOpenDownload(anchor?: HTMLElement): void;
+  /** 补全歌词与封面；传空数组 = 整库 */
+  onOpenEnrich(ids: string[]): void;
+}) {
+  const songs = usePlayer((s) => s.queue);
+  const currentSong = usePlayer((s) => s.current());
+  const playing = usePlayer((s) => s.playing);
+  const playIndex = usePlayer((s) => s.playIndex);
+  const toggle = usePlayer((s) => s.toggle);
+
+  const playlists = useApp((s) => s.playlists);
+  const currentId = useApp((s) => s.currentId);
+  const dirName = useApp((s) => s.dirName);
+  const goTo = useApp((s) => s.goTo);
+  const createPlaylist = useApp((s) => s.createPlaylist);
+  const deletePlaylist = useApp((s) => s.deletePlaylist);
+  const renamePlaylist = useApp((s) => s.renamePlaylist);
+  const removeSongs = useApp((s) => s.removeSongs);
+  const removeFromPlaylist = useApp((s) => s.removeFromPlaylist);
+  const importFiles = useApp((s) => s.importFiles);
+  const importFolder = useApp((s) => s.importFolder);
+  const attachLyric = useApp((s) => s.attachLyric);
+  const addToPlaylist = useApp((s) => s.addToPlaylist);
+  const busy = useApp((s) => s.busy);
+  const settings = useSettings();
+
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  // 排序状态：null = 保持导入顺序。持久化到设置，下次打开还是上次的排法。
+  // 直接订阅 settings 的 values（而不是 useState 惰性初始化）——
+  // 组件可能先于快照 hydrate 挂载，那样会把默认值固化下来。
+  const storedSort = settings.get<SortState>("listSort", { key: null, asc: true });
+  const [sort, setSort] = useState<SortState>(storedSort);
+  const setSortAndPersist = (next: SortState) => {
+    setSort(next);
+    settings.set("listSort", next);
+  };
+  // hydrate 之后把落盘的排序补上。用一个"是否已对齐过"的 ref，
+  // 避免用户手动改排序后又被这里覆盖回去。
+  const sortSynced = useRef(false);
+  useEffect(() => {
+    if (sortSynced.current) return;
+    const s = settings.get<SortState>("listSort", { key: null, asc: true });
+    if (s.key !== null) {
+      sortSynced.current = true;
+      setSort(s);
+    }
+  }, [settings]);
+  /** 点表头三态循环：升序 → 降序 → 回到导入顺序。 */
+  const toggleSort = (key: SortKey) => {
+    const prev = sort;
+    let next: SortState;
+    if (prev.key !== key) next = { key, asc: true };
+    else if (prev.asc) next = { key, asc: false };
+    else next = { key: null, asc: true };
+    setSortAndPersist(next);
+  };
+  const [deleting, setDeleting] = useState<Song[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [newName, setNewName] = useState("");
+  const menu = useContextMenu();
+
+  // 歌单胶囊是否溢出（决定要不要在右缘加渐隐提示）
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [stripOverflow, setStripOverflow] = useState(false);
+
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+
+  const recalcStrip = () => {
+    const el = stripRef.current;
+    if (!el) return;
+    const max = el.scrollWidth - el.clientWidth;
+    setStripOverflow(max > 2);
+    setCanLeft(el.scrollLeft > 2);
+    setCanRight(el.scrollLeft < max - 2);
+  };
+
+  const scrollStrip = (dir: 1 | -1) => {
+    const el = stripRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(120, el.clientWidth * 0.7), behavior: "smooth" });
+  };
+
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    recalcStrip();
+    const ro = new ResizeObserver(recalcStrip);
+    ro.observe(el);
+    // 歌单增删会改变内容宽度，ro 对内容变化不敏感，这里再挂一层
+    const mo = new MutationObserver(recalcStrip);
+    mo.observe(el, { childList: true, subtree: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [playlists.length]);
+
+  useEffect(() => {
+    const focusSearch = () => setSearchOpen(true);
+    window.addEventListener("aurora:focus-search", focusSearch);
+    return () => window.removeEventListener("aurora:focus-search", focusSearch);
+  }, []);
+
+  const closeNameDialog = () => {
+    setCreating(false);
+    setRenaming(null);
+    setNewName("");
+  };
+
+  const submitName = async () => {
+    const name = newName.trim();
+    if (renaming) {
+      if (name) await renamePlaylist(renaming.id, name);
+    } else {
+      await createPlaylist(name || "新歌单");
+    }
+    closeNameDialog();
+  };
+
+  const filtered = useMemo(() => {
+    let list = songs;
+    if (query.trim()) {
+      const q = query.trim().toLowerCase();
+      list = list.filter(
+        (s) => s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q)
+      );
+    }
+    // 表头排序。`localeCompare` 带 zh 让中文按拼音排，而不是按码位乱序。
+    if (sort.key) {
+      const dir = sort.asc ? 1 : -1;
+      list = [...list].sort((a, b) => {
+        switch (sort.key) {
+          case "title":
+            return a.title.localeCompare(b.title, "zh") * dir;
+          case "artist":
+            // 歌手相同再按歌名，避免同歌手的歌在每次重排时抖动
+            return (
+              (a.artist.localeCompare(b.artist, "zh") ||
+                a.title.localeCompare(b.title, "zh")) * dir
+            );
+          case "duration":
+            return ((a.duration || 0) - (b.duration || 0)) * dir;
+          default:
+            return 0;
+        }
+      });
+    }
+    return list;
+  }, [songs, query, sort]);
+
+  const totalMs = useMemo(() => songs.reduce((acc, s) => acc + (s.duration || 0), 0), [songs]);
+
+  const doImportFiles = async () => {
+    const picked = await openDialog({
+      multiple: true,
+      filters: [
+        {
+          name: "音频文件",
+          extensions: ["mp3", "wav", "flac", "ogg", "m4a", "aac", "opus"],
+        },
+      ],
+    });
+    if (Array.isArray(picked) && picked.length) await importFiles(picked);
+  };
+
+  const doImportFolder = async () => {
+    const picked = await openDialog({ directory: true, multiple: false });
+    if (typeof picked === "string") await importFolder(picked);
+  };
+
+  const rowMenu = (e: React.MouseEvent, song: Song) => {
+    const inPlaylist = currentId !== LIBRARY_ID;
+    menu.open(e, [
+      { label: "播放", icon: <Play size={13} />, onSelect: () => void playIndex(songs.findIndex((s) => s.id === song.id)) },
+      {
+        label: "添加到歌单",
+        icon: <Plus size={13} />,
+        onSelect: () => {},
+        disabled: playlists.length === 0,
+        // 直接在右侧展开所有歌单，不再弹对话框二次选择
+        children: playlists.map((p) => ({
+          label: `${p.name}（${p.songIds.length} 首）`,
+          icon: <ListMusic size={12} />,
+          disabled: p.songIds.includes(song.id),
+          onSelect: () => void addToPlaylist(p.id, [song.id]),
+        })),
+      },
+      { label: "关联歌词文件…", icon: <FileMusic size={13} />, onSelect: () => void pickLyricFor(song) },
+      { label: "补全歌词与封面…", icon: <Sparkles size={13} />, onSelect: () => onOpenEnrich([song.id]) },
+      { label: "在文件夹中显示", icon: <FolderSearch size={13} />, onSelect: () => void api.revealPath(song.filepath) },
+      { label: "", onSelect: () => {}, separator: true },
+      ...(inPlaylist
+        ? [{
+            label: "从本歌单移除",
+            icon: <X size={13} />,
+            onSelect: () => void removeFromPlaylist(currentId, song.id),
+          }]
+        : []),
+      {
+        label: "从音乐库删除",
+        icon: <Trash2 size={13} />,
+        danger: true,
+        onSelect: () => void removeSongs([song.id]),
+      },
+      {
+        // 🔴 与上一项是两个动作：这一项会把文件送进回收站
+        label: "删除本地文件…",
+        icon: <FileX2 size={13} />,
+        danger: true,
+        onSelect: () => setDeleting([song]),
+      },
+    ]);
+  };
+
+  const pickLyricFor = async (song: Song) => {
+    const picked = await openDialog({
+      multiple: false,
+      filters: [{ name: "歌词文件", extensions: ["lrc", "srt"] }],
+    });
+    if (typeof picked === "string") await attachLyric(song.id, picked);
+  };
+
+  const playlistMenu = (e: React.MouseEvent, id: string, name: string) => {
+    menu.open(e, [
+      {
+        label: "重命名歌单…",
+        onSelect: () => {
+          setRenaming({ id, name });
+          setNewName(name);
+        },
+      },
+      {
+        label: "删除歌单",
+        danger: true,
+        icon: <Trash2 size={13} />,
+        onSelect: () => void deletePlaylist(id),
+      },
+    ]);
+  };
+
+  return (
+    <aside className="relative flex w-[332px] shrink-0 flex-col overflow-hidden rounded-card glass">
+      <div className="flex items-center justify-between px-4 pt-4">
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {/* 标题右边的下拉开关键已移除：下面的歌单胶囊条可以横向滚动，
+                已经足够切换歌单，重复入口反而让人以为标题本身是个菜单。 */}
+            <h2 className="truncate text-[14px] font-semibold tracking-tight text-ink">{dirName()}</h2>
+            <span className="pill h-[19px] shrink-0 px-1.5 text-[10px]">{songs.length}</span>
+          </div>
+          <p className="mt-0.5 text-[10.5px] font-medium text-ink-3">
+            {busy ? busy : `共 ${formatTime(totalMs, true)} · 双击播放`}
+          </p>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            className="icon-btn h-7 w-7"
+            data-active={searchOpen}
+            onClick={() => {
+              setSearchOpen((v) => !v);
+              if (searchOpen) setQuery("");
+            }}
+            title="搜索当前列表"
+          >
+            <Search size={14} strokeWidth={2.2} />
+          </button>
+          <button
+            className="icon-btn h-7 w-7"
+            onClick={() => onOpenEnrich(currentId === LIBRARY_ID ? [] : songs.map((s) => s.id))}
+            title="补全歌词与封面"
+          >
+            <Sparkles size={14} strokeWidth={2.2} />
+          </button>
+          <button className="icon-btn h-7 w-7" onClick={(e) => onOpenDownload(e.currentTarget)} title="网络导入">
+            <Disc3 size={14} strokeWidth={2.2} />
+          </button>
+        </div>
+      </div>
+
+      <AnimatePresence initial={false}>
+        {searchOpen && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 42, opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden px-4"
+          >
+            <div className="mt-2 flex items-center gap-2 rounded-ctl bg-white/60 px-3 py-1.5 ring-1 ring-white/70">
+              <Search size={12} className="text-ink-3" />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索歌名或歌手"
+                className="w-full bg-transparent text-[12px] font-medium text-ink outline-none placeholder:text-ink-3"
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/*
+        歌单胶囊行。
+        · 滚动区用 `min-w-0 flex-1`：flex 子项默认 min-width:auto，
+          歌单一多就会把整行撑破面板（之前名字长一点就挤出窗口）。
+        · 「+ 新建」放在滚动区**外面**：歌单再多也不会被滚走、被挤掉。
+        · 每个胶囊 max-w + truncate：名字再长也只是一个圆角条，不会撑爆行。
+        · 溢出时右缘渐隐，提示"还能往右滚"。
+      */}
+      <div className="mt-2 flex items-center gap-1 px-4 pb-1">
+        {/* 左右各一个箭头：横向滚动没有可见滚动条时，用户根本不知道右边还有歌单。
+            箭头只在对应方向还有内容时出现，点一下滚半屏。 */}
+        {stripOverflow && canLeft && (
+          <button
+            className="icon-btn h-6 w-5 shrink-0"
+            onClick={() => scrollStrip(-1)}
+            title="左边的歌单"
+          >
+            <ChevronLeft size={12} strokeWidth={2.6} />
+          </button>
+        )}
+        <div
+          ref={stripRef}
+          onWheel={(e) => {
+            // 竖滚轮转横向：鼠标在胶囊行上时不用去够滚动条
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              stripRef.current?.scrollBy({ left: e.deltaY, behavior: "smooth" });
+            }
+          }}
+          onScroll={recalcStrip}
+          className="chip-strip flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 pr-0.5"
+          style={
+            stripOverflow
+              ? {
+                  maskImage:
+                    "linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%)",
+                  WebkitMaskImage:
+                    "linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%)",
+                }
+              : undefined
+          }
+        >
+          <button
+            className="pill h-7 shrink-0 px-2.5"
+            data-active={currentId === LIBRARY_ID}
+            onClick={() => void goTo(LIBRARY_ID)}
+          >
+            全部音乐
+          </button>
+          {playlists.map((p) => (
+            <button
+              key={p.id}
+              className="pill h-7 max-w-[132px] shrink-0 truncate px-2.5"
+              data-active={currentId === p.id}
+              onClick={() => void goTo(p.id)}
+              onContextMenu={(e) => playlistMenu(e, p.id, p.name)}
+              title={`${p.name} · ${p.songIds.length} 首`}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
+        {stripOverflow && canRight && (
+          <button
+            className="icon-btn h-6 w-5 shrink-0"
+            onClick={() => scrollStrip(1)}
+            title="右边的歌单"
+          >
+            <ChevronRight size={12} strokeWidth={2.6} />
+          </button>
+        )}
+        <button
+          className="icon-btn h-7 w-7 shrink-0"
+          onClick={() => {
+            setNewName("");
+            setCreating(true);
+          }}
+          title="新建歌单"
+        >
+          <Plus size={13} strokeWidth={2.4} />
+        </button>
+      </div>
+
+      {/* 表头：点击列名排序，再点一次反向。
+          列宽刻意和 SongRow 对齐 —— [封面 28px] [歌名 flex-1] [时长] [更多 24px]，
+          左右 px-2 与 gap-2 也保持一致，否则表头文字会和内容错位。
+          行内不显示歌手（在悬停浮层里），但表头给一个"歌手"入口：
+          按歌手排序是真实需求，不需要为此在行里多占一列。 */}
+      <div className="mt-1 flex h-6 shrink-0 items-center gap-2 px-4 text-[10px] font-semibold text-ink-3">
+        <span className="w-7 shrink-0" />
+        <SortHeader
+          label="标题"
+          active={sort.key === "title"}
+          asc={sort.asc}
+          onClick={() => toggleSort("title")}
+          className="shrink-0"
+        />
+        <SortHeader
+          label="歌手"
+          active={sort.key === "artist"}
+          asc={sort.asc}
+          onClick={() => toggleSort("artist")}
+          className="shrink-0"
+        />
+        <span className="min-w-0 flex-1" />
+        <SortHeader
+          label="时长"
+          active={sort.key === "duration"}
+          asc={sort.asc}
+          onClick={() => toggleSort("duration")}
+          className="shrink-0"
+        />
+        <span className="w-6 shrink-0" />
+      </div>
+
+      {/* 列表 */}
+      <div className="scroll-thin mt-1 min-h-0 flex-1 overflow-y-auto px-2">
+        {filtered.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+            <ListMusic size={22} className="text-ink-3/60" strokeWidth={1.6} />
+            <p className="text-[12.5px] font-medium text-ink-2">
+              {query ? "没有匹配的歌曲" : "这里还没有歌"}
+            </p>
+            {!query && (
+              <button className="pill press mt-1 h-7" onClick={doImportFiles}>
+                <Plus size={12} /> 导入音频
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-0.5 pb-2">
+            {filtered.slice(0, MAX_ROWS).map((song, i) => {
+              const isCurrent = currentSong?.id === song.id;
+              return (
+                <SongRow
+                  key={song.id}
+                  song={song}
+                  // 序号 = 视图位置。排序后它与实际播放队列的顺序不同 ——
+                  // 这是表格惯例（点击仍按 id 定位到真实队列位置，不会播错歌）。
+                  num={i + 1}
+                  active={isCurrent}
+                  playing={isCurrent && playing}
+                  onPlay={() => {
+                    if (isCurrent) toggle();
+                    else void playIndex(songs.findIndex((s) => s.id === song.id));
+                  }}
+                  onContext={(e) => rowMenu(e, song)}
+                />
+              );
+            })}
+            {filtered.length > MAX_ROWS && (
+              <p className="px-3 py-2 text-center text-[10.5px] text-ink-3">
+                仅显示前 {MAX_ROWS} 首，可用搜索快速定位
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 底部导入 */}
+      <div className="grid grid-cols-2 gap-2 border-t border-[var(--line)] p-3">
+        <Button variant="glass" size="sm" onClick={doImportFiles}>
+          <Plus size={13} strokeWidth={2.4} /> 导入文件
+        </Button>
+        <Button variant="glass" size="sm" onClick={doImportFolder}>
+          <FolderSearch size={13} strokeWidth={2.2} /> 导入文件夹
+        </Button>
+      </div>
+
+      <Dialog
+        open={creating || Boolean(renaming)}
+        onClose={closeNameDialog}
+        title={renaming ? "重命名歌单" : "新建歌单"}
+        description={renaming ? "改名只影响显示，不会改动里面的歌曲。" : "给这组音乐起一个名字，之后可以随时改名。"}
+        width={400}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={closeNameDialog}>
+              取消
+            </Button>
+            <Button variant="accent" size="sm" onClick={() => void submitName()}>
+              {renaming ? "重命名" : "创建"}
+            </Button>
+          </>
+        }
+      >
+        <input
+          autoFocus
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void submitName();
+          }}
+          placeholder="例如：夜间通勤"
+          className="w-full rounded-ctl bg-white/70 px-3.5 py-2.5 text-[13px] font-medium text-ink outline-none ring-1 ring-white/80 placeholder:text-ink-3 focus:ring-2 focus:ring-[var(--accent-soft)]"
+        />
+      </Dialog>
+
+
+      <DeleteLocalDialog targets={deleting} onClose={() => setDeleting([])} />
+
+      {menu.node}
+    </aside>
+  );
+}
+
+/**
+ * 表头的一列：可点击切换排序。
+ *
+ * 三态图标（用户一眼能看出"这一列能不能排、现在是正序还是倒序"）：
+ * - 未激活：`⇅` 淡色，提示可点
+ * - 升序：`↑`
+ * - 降序：`↓`
+ */
+function SortHeader({
+  label,
+  active,
+  asc,
+  onClick,
+  className,
+}: {
+  label: string;
+  active: boolean;
+  asc: boolean;
+  onClick(): void;
+  className?: string;
+}) {
+  const Icon = !active ? ChevronsUpDown : asc ? ArrowUp : ArrowDown;
+  return (
+    <button
+      onClick={onClick}
+      title={active ? `按${label}排序（再点一次${asc ? "倒序" : "取消"}）` : `按${label}排序`}
+      className={cn(
+        "flex items-center gap-0.5 rounded-[6px] px-1 py-0.5 transition-colors hover:bg-white/50",
+        active ? "text-accent-deep" : "text-ink-3 hover:text-ink-2",
+        className
+      )}
+    >
+      <span>{label}</span>
+      <Icon size={10} strokeWidth={2.6} className={active ? "" : "opacity-50"} />
+    </button>
+  );
+}
+
+function SongRow({
+  song,
+  num,
+  active,
+  playing,
+  onPlay,
+  onContext,
+}: {
+  song: Song;
+  num: number;
+  active: boolean;
+  playing: boolean;
+  onPlay(): void;
+  onContext(e: React.MouseEvent): void;
+}) {
+  // 悬停详情：鼠标停留 220ms 才出，避免扫过列表时闪
+  const hasCover = useHasCover(song.filepath);
+  const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
+  const timer = useRef<number>(0);
+  const showDetail = (e: React.MouseEvent) => {
+    const { clientX: x, clientY: y } = e;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setHover({ x, y }), 220);
+  };
+  const hideDetail = () => {
+    window.clearTimeout(timer.current);
+    setHover(null);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  return (
+    <div
+      onDoubleClick={onPlay}
+      onContextMenu={onContext}
+      onMouseEnter={showDetail}
+      onMouseMove={showDetail}
+      onMouseLeave={hideDetail}
+      className={cn(
+        // 行高 38：用户两次要求收紧，从 50 → 44 → 38。
+        // 38 + 28px 封面 = 上下各 5px，是「还能看清封面、但不浪费纵向空间」的下限。
+        // 再小封面就要缩到 24，一排放 8-9 首也认不清了。
+        "group flex h-[38px] cursor-pointer items-center gap-2 rounded-[10px] px-2 transition-colors duration-200",
+        active ? "bg-white/62 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]" : "hover:bg-white/35"
+      )}
+    >
+      {/* 封面 / 序号二选一，宽度固定 —— 切换时整行不跳动。
+          没有内嵌封面时**不显示首字母色块**：色相是按标题哈希出来的，
+          跟歌本身无关，一排彩色方块比没有更难认。 */}
+      <button
+        className="group/cover relative flex h-7 w-7 shrink-0 items-center justify-center"
+        onClick={onPlay}
+        title={song.title}
+      >
+        {hasCover ? (
+          <>
+            <SongAvatar song={song} size={28} rounded="rounded-[8px]" hideWhenEmpty />
+            {!active && (
+              <span className="absolute inset-0 flex items-center justify-center rounded-[8px] bg-[rgba(24,26,48,0.42)] opacity-0 transition-opacity duration-200 group-hover/cover:opacity-100">
+                <Play size={12} className="text-white" strokeWidth={2.4} fill="currentColor" />
+              </span>
+            )}
+            {active && (
+              <span className="absolute inset-0 flex items-center justify-center rounded-[8px] bg-[rgba(24,26,48,0.46)]">
+                {playing ? (
+                  <span className="flex items-end gap-[2px]">
+                    {[0, 1, 2].map((i) => (
+                      <motion.span
+                        key={i}
+                        className="w-[2.5px] rounded-full bg-white"
+                        animate={{ height: [4, 11, 6, 12, 4] }}
+                        transition={{ repeat: Infinity, duration: 1 + i * 0.16, ease: "easeInOut" }}
+                      />
+                    ))}
+                  </span>
+                ) : (
+                  <Pause size={13} className="text-white" strokeWidth={2.4} fill="currentColor" />
+                )}
+              </span>
+            )}
+          </>
+        ) : active ? (
+          // 无封面但在播：只显示播放指示，不造色块
+          <span className="flex items-end gap-[2px]">
+            {playing ? (
+              [0, 1, 2].map((i) => (
+                <motion.span
+                  key={i}
+                  className="w-[2.5px] rounded-full bg-accent-deep"
+                  animate={{ height: [4, 11, 6, 12, 4] }}
+                  transition={{ repeat: Infinity, duration: 1 + i * 0.16, ease: "easeInOut" }}
+                />
+              ))
+            ) : (
+              <Pause size={13} className="text-accent-deep" strokeWidth={2.4} fill="currentColor" />
+            )}
+          </span>
+        ) : (
+          // 无封面且不播：显示序号，hover 变成播放图标
+          <>
+            <span className="text-[10.5px] font-semibold tabular-nums text-ink-3/70 transition-opacity duration-200 group-hover/cover:opacity-0">
+              {num}
+            </span>
+            <Play
+              size={12}
+              className="absolute text-ink opacity-0 transition-opacity duration-200 group-hover/cover:opacity-100"
+              strokeWidth={2.4}
+              fill="currentColor"
+            />
+          </>
+        )}
+      </button>
+
+      <div className="min-w-0 flex-1">
+        {/* 列表只显示歌名。
+            之前第二行放「艺术家 · 有歌词」，别人用的时候看不懂那是啥，
+            而且文件名里带署名（`歌名-五年`）时会被拆得乱七八糟。
+            详情统一放到鼠标悬停的浮层里，需要时再看。 */}
+        <p
+          className={cn(
+            "truncate text-[12.5px] font-semibold leading-tight",
+            active ? "text-accent-deep" : "text-ink"
+          )}
+        >
+          {song.title}
+        </p>
+      </div>
+
+      <span className="shrink-0 text-[10.5px] font-medium tabular-nums text-ink-3">
+        {song.duration > 0 ? formatTime(song.duration) : "--:--"}
+      </span>
+
+      <button
+        className="icon-btn h-6 w-6 opacity-0 transition-opacity group-hover:opacity-100"
+        onClick={onContext}
+        title="更多"
+      >
+        <MoreHorizontal size={14} />
+      </button>
+
+      {/* 悬停详情：艺术家 / 专辑 / 时长 / 是否有歌词 / 文件格式 */}
+      <SongHoverCard song={song} pos={hover} />
+    </div>
+  );
+}
+
+/**
+ * 歌曲悬停详情卡。
+ *
+ * 用 fixed 定位跟着鼠标走，不用 transform 浮层 ——
+ * 列表是 `overflow-y-auto`，绝对定位的卡片会被裁掉。
+ * 只在鼠标真正停下时才出现（延迟 220ms），避免扫过列表时闪个不停。
+ */
+function SongHoverCard({
+  song,
+  pos,
+}: {
+  song: Song;
+  pos: { x: number; y: number } | null;
+}) {
+  // 必须走 portal：列表容器是 overflow-y-auto，
+  // 即使 position:fixed 也可能被祖先的 transform/contain 裁剪掉。
+  return createPortal(
+    <AnimatePresence>
+      {pos && (
+        <motion.div
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            style={{
+              position: "fixed",
+              // 优先展开到鼠标左侧：列表在最右边，
+              // 往右展开会被窗口边缘挤回来盖住歌名。
+              left: Math.max(8, pos.x - 244),
+              top: Math.max(8, Math.min(pos.y + 14, window.innerHeight - 132)),
+            }}
+          className="pointer-events-none z-[140] w-[224px] rounded-[12px] border border-white/70 bg-[rgba(255,255,255,0.96)] p-2.5 shadow-[0_20px_40px_-20px_rgba(30,32,80,0.55)] backdrop-blur-xl"
+        >
+          <p className="truncate text-[11.5px] font-semibold text-ink">{song.title}</p>
+          <dl className="mt-1.5 space-y-[3px] text-[10px] leading-snug">
+            <DetailRow label="艺术家" value={song.artist || "—"} />
+            {song.album && <DetailRow label="专辑" value={song.album} />}
+            <DetailRow
+              label="时长"
+              value={song.duration > 0 ? formatTime(song.duration) : "—"}
+            />
+            <DetailRow label="歌词" value={song.lrcPath ? "有" : "无"} />
+          </dl>
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline gap-2">
+      <dt className="w-[34px] shrink-0 text-ink-3">{label}</dt>
+      <dd className="min-w-0 flex-1 truncate font-medium text-ink-2">{value}</dd>
+    </div>
+  );
+}

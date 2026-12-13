@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>Aurora Music · 60s</title>
+<style>
+  @font-face { font-family: 'Sys'; src: local('Microsoft YaHei'), local('PingFang SC'); }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1080px; height: 1920px; overflow: hidden; background: #05070c; }
+  body { font-family: 'Sys', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased; }
+
+  #stage {
+    position: relative; width: 1080px; height: 1920px; overflow: hidden;
+    background: #05070c;
+  }
+
+  /* ============ 通用层 ============ */
+  .layer { position: absolute; inset: 0; will-change: transform, opacity; }
+
+  /* 背景网格 */
+  #grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(34,211,238,.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(34,211,238,.045) 1px, transparent 1px);
+    background-size: 48px 48px;
+    opacity: .55;
+  }
+  #vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse 70% 55% at 50% 42%, transparent 0%, rgba(5,7,12,.72) 72%, #05070c 100%);
+  }
+
+  /* ============ 代码流 ============ */
+  #codeWrap { position: absolute; inset: 0; overflow: hidden; }
+  #codeTrack { position: absolute; top: 0; left: 0; width: 100%; will-change: transform; }
+  .codeCol {
+    position: absolute; left: 0; width: 100%;
+    font-family: 'Cascadia Code', 'Consolas', monospace;
+    font-size: 21px; line-height: 1.62; white-space: pre;
+    color: #4ade80; letter-spacing: .2px;
+  }
+  .codeCol .dim { color: #1e6b45; }
+  .codeCol .kw  { color: #22d3ee; }
+  .codeCol .str { color: #a7f3d0; }
+  .codeCol .cmt { color: #14532d; }
+  .codeCol .num { color: #67e8f9; }
+  .codeCol .err { color: #ef4444; background: rgba(239,68,68,.14); }
+  .codeCol .warn{ color: #f59e0b; }
+  .codeCol .ok  { color: #4ade80; font-weight: 700; }
+
+  /* 扫描线 */
+  #scanline {
+    position: absolute; left: 0; right: 0; height: 180px; top: -200px;
+    background: linear-gradient(180deg, transparent 0%, rgba(34,211,238,.10) 45%, rgba(34,211,238,.22) 50%, rgba(34,211,238,.10) 55%, transparent 100%);
+    will-change: transform;
+  }
+  /* CRT 细扫描 */
+  #crt {
+    position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(180deg, rgba(0,0,0,.24) 0px, rgba(0,0,0,.24) 1px, transparent 1px, transparent 3px);
+    opacity: .5;
+  }
+
+  /* ============ 播放器面板 ============ */
+  #playerPane {
+    position: absolute; left: 0; right: 0; overflow: hidden;
+    will-change: transform, opacity;
+    opacity: 0;
+    /* 上下边缘虚化，和代码流自然融合 */
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+  }
+  /* 面板背后的发光托底，避免文字直接压在代码上 */
+  #paneGlow {
+    position: absolute; left: 0; right: 0; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse 85% 60% at 50% 50%, rgba(6,10,18,.96) 0%, rgba(6,10,18,.80) 55%, transparent 100%);
+  }
+  #playerShot {
+    width: 1080px; display: block;
+    transform-origin: center center;
+    will-change: transform;
+  }
+  /* 边缘发光框 */
+  .paneFrame {
+    position: absolute; inset: 0; pointer-events: none;
+    box-shadow: inset 0 0 60px rgba(34,211,238,.16), inset 0 1px 0 rgba(34,211,238,.4);
+    border-radius: 18px;
+  }
+  #spotlight { position: absolute; inset: 0; pointer-events: none; }
+
+  /* ============ 文案 ============ */
+  #textLayer { position: absolute; inset: 0; pointer-events: none; }
+  .txt {
+    position: absolute; left: 0; right: 0; text-align: center;
+    color: #e8f4ff; font-weight: 800; will-change: transform, opacity;
+    text-shadow: 0 0 32px rgba(34,211,238,.45), 0 4px 24px rgba(0,0,0,.9);
+  }
+  .txt .hl { color: #22d3ee; }
+  .txt .hl2 { color: #4ade80; }
+  .txt .warn { color: #f59e0b; }
+
+  /* 打字机光标 */
+  .caret {
+    display: inline-block; width: 12px; height: 1em; vertical-align: -0.12em;
+    background: #22d3ee; margin-left: 6px;
+    animation: blink .55s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* 进度条 / 时间码 */
+  #hud {
+    position: absolute; left: 60px; right: 60px; bottom: 46px;
+    display: flex; align-items: center; gap: 20px;
+    font-family: 'Cascadia Code', monospace; font-size: 17px; color: rgba(34,211,238,.5);
+    letter-spacing: 2px;
+  }
+  #hudBar { flex: 1; height: 2px; background: rgba(34,211,238,.16); position: relative; }
+  #hudFill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: #22d3ee; box-shadow: 0 0 10px #22d3ee; }
+
+  /* 左上角品牌 */
+  #brand {
+    position: absolute; left: 56px; top: 52px; display: flex; align-items: center; gap: 14px;
+    font-size: 19px; letter-spacing: 4px; color: rgba(232,244,255,.62); font-weight: 600;
+  }
+  #brandDot { width: 12px; height: 12px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 16px #4ade80; }
+
+  /* 故障 glitch 层：横向条带，不全屏闪白 */
+  #glitchBox {
+    position: absolute; inset: 0; pointer-events: none; opacity: 0;
+    mix-blend-mode: screen;
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
+  }
+
+  /* 冲击波（修复成功瞬间） */
+  #shock {
+    position: absolute; border-radius: 50%; pointer-events: none; opacity: 0;
+    border: 3px solid rgba(74,222,128,.75);
+    box-shadow: 0 0 80px rgba(74,222,128,.55), inset 0 0 60px rgba(74,222,128,.3);
+  }
+
+  /* 数字飞入（统计数据） */
+  .statNum {
+    position: absolute; font-family: 'Cascadia Code', monospace; font-weight: 900;
+    color: #22d3ee; text-shadow: 0 0 40px rgba(34,211,238,.7);
+  }
+  .statLabel {
+    position: absolute; font-size: 22px; letter-spacing: 6px; color: rgba(232,244,255,.5); font-weight: 600;
+  }
+
+  /* 结尾 LOGO */
+  #outroLogo {
+    position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);
+    text-align: center; opacity: 0;
+  }
+  #outroLogo h1 {
+    font-size: 104px; letter-spacing: 6px; color: #fff; font-weight: 900;
+    text-shadow: 0 0 70px rgba(34,211,238,.8), 0 0 140px rgba(34,211,238,.4);
+  }
+  #outroLogo p { margin-top: 26px; font-size: 26px; letter-spacing: 10px; color: rgba(34,211,238,.85); font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="grid"></div>
+
+  <!-- 代码流 -->
+  <div id="codeWrap">
+    <div id="codeTrack">
+      <div class="codeCol" id="codeA"></div>
+      <div class="codeCol" id="codeB"></div>
+    </div>
+  </div>
+  <div id="scanline"></div>
+  <div id="crt"></div>
+  <div id="vignette"></div>
+
+  <!-- 播放器面板 -->
+  <div id="paneGlow"></div>
+  <div id="playerPane">
+    <img id="playerShot" src="assets/01-main.jpg" alt="" />
+    <div class="paneFrame"></div>
+    <div id="spotlight"></div>
+  </div>
+
+  <!-- 文字 -->
+  <div id="textLayer"></div>
+
+  <!-- 特效 -->
+  <div id="glitchBox"></div>
+  <div id="shock"></div>
+
+  <!-- HUD -->
+  <div id="brand"><span id="brandDot"></span><span>AURORA MUSIC</span></div>
+  <div id="hud">
+    <span id="tc">00:00</span>
+    <div id="hudBar"><div id="hudFill"></div></div>
+    <span>60s</span>
+  </div>
+
+  <!-- 结尾 -->
+  <div id="outroLogo">
+    <h1>Aurora Music</h1>
+    <p>Tauri · React · Rust</p>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+   确定性动画引擎
+   所有画面状态都是 t(秒) 的纯函数 —— 便于逐帧渲染，不依赖 RAF 时序
+   ===================================================================== */
+const DUR = 60;
+const FPS = 60;
+
+/* ---------- 工具 ---------- */
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, p) => a + (b - a) * p;
+// 区间归一化
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const easeOut = p => 1 - Math.pow(1 - p, 3);
+const easeIn = p => p * p * p;
+const easeInOut = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+const easeBack = p => { const c = 1.70158; return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2); };
+// 确定性伪随机
+let _seed = 20261212;
+function rnd() { _seed = (_seed * 1103515245 + 12345) & 0x7fffffff; return _seed / 0x7fffffff; }
+
+/* =====================================================================
+   代码内容（真实源码片段）
+   ===================================================================== */
+const CODE_MAIN = [
+`<span class="cmt">// src-tauri/src/audio/output.rs</span>`,
+`<span class="kw">pub fn</span> fill_i16(`,
+`    consumer: &<span class="kw">mut</span> RingConsumer<f32>,`,
+`    out: &<span class="kw">mut</span> [i16],`,
+`    flags: &OutputFlags,`,
+`    channels: <span class="kw">usize</span>,`,
+`    dither: &<span class="kw">mut</span> Dither16,`,
+`) -&gt; <span class="kw">usize</span> {`,
+`    <span class="cmt">// 暂停：写静音但不消费 ring</span>`,
+`    <span class="kw">if</span> flags.paused.load(Acquire) {`,
+`        out.fill(<span class="num">0</span>); <span class="kw">return</span> <span class="num">0</span>;`,
+`    }`,
+`    <span class="cmt">// seek/换歌：排空 ring 再返回</span>`,
+`    <span class="kw">if</span> flags.drain.load(Acquire) {`,
+`        <span class="kw">while</span> consumer.pop().is_ok() {}`,
+`        out.fill(<span class="num">0</span>); <span class="kw">return</span> <span class="num">0</span>;`,
+`    }`,
+``,
+`<span class="cmt">// 16 位输出必须 TPDF 抖动</span>`,
+`<span class="cmt">// 落在格点之间只四舍五入 ——</span>`,
+`<span class="cmt">// 小音量、淡出时会听成失真</span>`,
+`<span class="kw">for</span> (i, s) <span class="kw">in</span> a.iter().enumerate() {`,
+`    <span class="kw">let</span> v = <span class="kw">if</span> vol &lt;= <span class="num">0.0</span> { <span class="num">0.0</span> } <span class="kw">else</span> { s * vol };`,
+`    out[filled + i] = dither.quantize(v);`,
+`}`,
+``,
+`<span class="cmt">// src-tauri/src/pcm_scale.rs</span>`,
+`<span class="kw">pub fn</span> quantize(&<span class="kw">mut self</span>, sample: f32) -&gt; i16 {`,
+`    <span class="kw">let</span> scaled = sample * <span class="num">32_768.0</span>;`,
+`    <span class="kw">if</span> scaled == scaled.round() {`,
+`        <span class="kw">return</span> to_i16(sample); <span class="cmt">// 比特完美直通</span>`,
+`    }`,
+`    <span class="cmt">// 两个均匀分布相减 → 三角分布</span>`,
+`    <span class="kw">let</span> noise = self.unit() - self.unit();`,
+`    (scaled + noise).round()`,
+`        .clamp(-<span class="num">32_768.0</span>, <span class="num">32_767.0</span>) <span class="kw">as</span> i16`,
+`}`,
+``,
+`<span class="cmt">// src-tauri/src/audio/exclusive.rs</span>`,
+`<span class="cmt">// 格式链：F32 全部被拒 → 从 S24_4LE 起</span>`,
+`<span class="kw">const</span> CHAIN: [&amp;str; <span class="num">4</span>] = [`,
+`    <span class="str">"S24_4LE"</span>, <span class="str">"S16"</span>, <span class="str">"S24_3LE"</span>, <span class="str">"F32"</span>,`,
+`];`,
+`<span class="cmt">// AUDCLNT_E_DEVICE_INVALIDATED</span>`,
+`<span class="cmt">// 写失败必须 alive.store(false)</span>`,
+`<span class="cmt">// 否则线程静默死亡、ring 满、</span>`,
+`<span class="cmt">// 位置冻结、界面还显示"播放中"</span>`,
+`<span class="kw">match</span> stream.write(data) {`,
+`    Err(_) =&gt; { alive.store(<span class="kw">false</span>); }`,
+`    Ok(_) =&gt; { ready_tx.send(<span class="kw">true</span>); }`,
+`}`,
+];
+
+const CODE_ERR = [
+`<span class="err">error[E0308]: mismatched types</span>`,
+` <span class="dim">--&gt;</span> src/lib/api.ts:142:38`,
+`  <span class="dim">|</span>`,
+`  <span class="dim">|</span> invoke(<span class="str">"native_seek"</span>, { ms: position })`,
+`  <span class="dim">|</span>                    <span class="err">^^^^ expected u64, found f64</span>`,
+`  <span class="dim">|</span>`,
+`  <span class="dim">= note: </span>整条命令被拒绝`,
+`  <span class="dim">= help: </span>Math.round(position)`,
+``,
+`<span class="warn">[ui] seek 拖动条松手 → 回原位</span>`,
+`<span class="warn">[ui] 排查第 5 轮，仍未定位</span>`,
+``,
+`<span class="err">thread 'audio-output' panicked</span>`,
+`<span class="dim">  0x88890016</span> AUDCLNT_E_DEVICE_INVALIDATED`,
+`<span class="warn">[audio] 线程已退出，ring 满 96000</span>`,
+`<span class="warn">[audio] 位置冻结 00:44 · UI 显示播放中</span>`,
+``,
+`<span class="err">Error: 界面完全无响应</span>`,
+`<span class="warn">[ui] startPolling 未建立</span>`,
+`<span class="warn">[ui] 挂在 await nativeStart() 之后</span>`,
+`<span class="dim">= cause: </span>一旦抛错，后面全不执行`,
+`<span class="dim">= cause: </span>void promise 吞掉错误`,
+];
+
+/* ---------- 构建代码流 DOM（两份首尾相接做无缝循环） ---------- */
+function buildCode(el, lines, repeat = 4) {
+  const html = [];
+  for (let r = 0; r < repeat; r++) html.push(...lines);
+  el.innerHTML = html.join('\n');
+  el.style.top = '0px';
+}
+const codeA = document.getElementById('codeA');
+const codeB = document.getElementById('codeB');
+const codeTrack = document.getElementById('codeTrack');
+
+/* 建立代码流：el 是主列，el 高度 h，则第二列贴在 h 处；滚动取模实现无限循环 */
+let codeH = 0;
+function setCodeLines(lines, repeat = 4) {
+  buildCode(codeA, lines, repeat);
+  buildCode(codeB, lines, repeat);
+  // 等布局完成读高度
+  codeH = codeA.offsetHeight;
+  codeB.style.top = codeH + 'px';
+  codeCurrentLines = lines;
+  codeCurrentRepeat = repeat;
+}
+let codeCurrentLines = null;
+let codeCurrentRepeat = 4;
+
+/* 纵向无缝滚动：offset 像素 */
+function setCodeScroll(offset) {
+  if (!codeH) return;
+  const m = ((offset % codeH) + codeH) % codeH;
+  codeA.style.top = (-m) + 'px';
+  codeB.style.top = (codeH - m) + 'px';
+}
+/* 整体透明度（连同扫描线一起调） */
+function setCodeOpacity(v) {
+  codeTrack.style.opacity = v;
+  document.getElementById('scanline').style.opacity = Math.min(1, v * 1.6);
+  document.getElementById('crt').style.opacity = 0.5 * Math.min(1, v * 1.4);
+}
+
+
+/* =====================================================================
+   渲染函数：t → 画面
+   ===================================================================== */
+const T = {
+  stage: document.getElementById('stage'),
+  codeWrap: document.getElementById('codeWrap'),
+  codeA,
+  scanline: document.getElementById('scanline'),
+  grid: document.getElementById('grid'),
+  playerPane: document.getElementById('playerPane'),
+  paneGlow: document.getElementById('paneGlow'),
+  playerShot: document.getElementById('playerShot'),
+  textLayer: document.getElementById('textLayer'),
+  glitchBox: document.getElementById('glitchBox'),
+  shock: document.getElementById('shock'),
+  hudFill: document.getElementById('hudFill'),
+  tc: document.getElementById('tc'),
+  vignette: document.getElementById('vignette'),
+  brand: document.getElementById('brand'),
+  outroLogo: document.getElementById('outroLogo'),
+  spotlight: document.getElementById('spotlight'),
+};
+
+/* 文字池：提前建好，用 opacity 控制 */
+const texts = [];
+function addText(html, css) {
+  const d = document.createElement('div');
+  d.className = 'txt';
+  d.innerHTML = html;
+  Object.assign(d.style, css);
+  d.style.opacity = 0;
+  T.textLayer.appendChild(d);
+  texts.push(d);
+  return d;
+}
+
+/* =====================================================================
+   文案系统：声明式时间窗，窗口外自动归零（绝不残留）
+   ===================================================================== */
+const CUES = [];
+function cue(html, css, tIn, tOut, opt = {}) {
+  const d = document.createElement('div');
+  d.className = 'txt';
+  d.innerHTML = html;
+  Object.assign(d.style, css);
+  d.style.opacity = 0;
+  T.textLayer.appendChild(d);
+  const c = { el: d, tIn, tOut, style: opt.style || 'rise', dur: opt.dur ?? 0.45, ...opt };
+  CUES.push(c);
+  return c;
+}
+function applyCues(t) {
+  for (const c of CUES) {
+    if (t < c.tIn || t > c.tOut) { c.el.style.opacity = 0; continue; }
+    const pin = easeOut(clamp((t - c.tIn) / c.dur));
+    const pout = clamp((t - (c.tOut - 0.28)) / 0.28);
+    const vis = pin * (1 - easeIn(pout));
+    c.el.style.opacity = vis;
+    if (c.style === 'rise') {
+      c.el.style.transform = `translateY(${(1 - pin) * 40}px)`;
+    } else if (c.style === 'scale') {
+      c.el.style.transform = `scale(${lerp(1.5, 1, easeBack(pin))})`;
+    } else if (c.style === 'pop') {
+      c.el.style.transform = `scale(${lerp(0.82, 1, easeBack(pin))})`;
+    }
+  }
+}
+
+/* === S1 钩子 0–6s === */
+cue('1490 个文件<br>40 万行代码', { top: '640px', fontSize: '86px', lineHeight: '1.3' }, 0.35, 2.5);
+cue('我只抄了<span class="hl">思路</span>', { top: '860px', fontSize: '104px' }, 2.55, 4.1, { style: 'scale' });
+cue('59 个文件 · 1.37 万行', { top: '1010px', fontSize: '42px', letterSpacing: '3px', color: '#4ade80', fontWeight: 700 }, 4.15, 6.1);
+cue('PySide6 → <span class="hl">Tauri + React + Rust</span>', { top: '1110px', fontSize: '34px', fontWeight: 500, color: 'rgba(232,244,255,.66)' }, 4.4, 6.1);
+
+/* === S2 起点 6–13s === */
+cue('先把旧的全部删掉', { top: '560px', fontSize: '70px' }, 6.4, 8.9);
+cue('<span class="warn">PySide6 · Qt Widgets · QSS</span>', { top: '880px', fontSize: '46px', fontWeight: 700 }, 7.1, 8.9);
+
+/* === S3 Bug 13–29s === */
+// bug1：拖动条回原位 13–18.5
+cue('拖动条松手<br>就<span class="hl2">回原位</span>', { top: '470px', fontSize: '68px', lineHeight: '1.35' }, 13.3, 18.2);
+cue('排查 <span class="hl">5</span> 轮', { top: '1560px', fontSize: '58px' }, 14.6, 18.2, { style: 'pop' });
+// bug2：类型不匹配 18.6–23.8
+cue('<span class="hl">u64</span> ← 传了浮点<br>整条命令被拒', { top: '470px', fontSize: '64px', lineHeight: '1.4' }, 18.9, 23.5);
+cue('Math.round()', { top: '1570px', fontSize: '76px', fontFamily: "'Cascadia Code',monospace", color: '#4ade80' }, 20.1, 23.5, { style: 'scale' });
+// bug3：界面无响应 24–29
+cue('暂停后界面<br><span class="hl2">完全无响应</span>', { top: '470px', fontSize: '68px', lineHeight: '1.35' }, 24.2, 28.9);
+cue('startPolling 挂在 await 之后', { top: '1580px', fontSize: '40px', fontWeight: 600 }, 25.4, 28.9);
+
+/* === S4 喜悦 29–35s === */
+cue('<span class="hl2">修好了</span>', { top: '800px', fontSize: '200px', letterSpacing: '10px' }, 29.35, 34.4, { style: 'scale', dur: 0.5 });
+cue('契约检查脚本 · 打包前自动拦截', { top: '1050px', fontSize: '38px', letterSpacing: '2px', color: 'rgba(232,244,255,.75)', fontWeight: 500 }, 30.5, 34.4);
+
+/* === S5 功能 35–53s === */
+const SHOTS = [
+  { src: 'assets/03-eq.jpg',       in: 35.0, out: 40.4, zoom: [1.14, 1.22], fx: 0.50, fy: 0.50,
+    html: '<span class="hl">6 段 EQ</span><br><span style="font-size:34px;opacity:.65">级联峰值预衰减 · Rust 实时生效</span>' },
+  { src: 'assets/02-lyrics.jpg',   in: 40.4, out: 44.8, zoom: [1.10, 1.18], fx: 0.30, fy: 0.60,
+    html: '<span class="hl">逐字扫色歌词</span><br><span style="font-size:34px;opacity:.65">长音涟漪 · 逐字母时序</span>' },
+  { src: 'assets/04-search.jpg',   in: 44.8, out: 48.9, zoom: [1.13, 1.21], fx: 0.50, fy: 0.50,
+    html: '<span class="hl">三源搜索聚合</span><br><span style="font-size:34px;opacity:.65">网易云 · 酷狗 · QQ音乐</span>' },
+  { src: 'assets/05-settings.jpg', in: 48.9, out: 53.0, zoom: [1.12, 1.20], fx: 0.50, fy: 0.50,
+    html: '<span class="hl">主题 · 独占输出</span><br><span style="font-size:34px;opacity:.65">WASAPI 位完美 · 5 套配色</span>' },
+];
+const shotCues = SHOTS.map(s =>
+  cue(s.html, { top: '1500px', fontSize: '58px', lineHeight: '1.5', textAlign: 'center' }, s.in + 0.3, s.out)
+);
+
+/* === S6 成果 53–58s === */
+cue('<span class="hl2">57 首歌</span> · 跑了 3 分 39 秒', { top: '1520px', fontSize: '48px', fontWeight: 700 }, 53.6, 57.6);
+
+/* =====================================================================
+   逐帧渲染
+   ===================================================================== */
+let codeIsErr = false;
+
+function render(t) {
+  _seed = 20261212;
+
+  /* ---------- HUD ---------- */
+  T.hudFill.style.width = (t / DUR * 100) + '%';
+  T.tc.textContent = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  T.brand.style.opacity = t > 0.6 ? 1 : t / 0.6;
+
+  /* ---------- 全局默认复位（每帧先归零，后面按需覆盖） ---------- */
+  let stageX = 0, stageFilter = 'none';
+  let glitchAlpha = 0, glitchColor = '#22d3ee', glitchBand = false;
+  let shockOn = false;
+  let paneVisible = false;
+  let paneTop = 760, paneH = 880, paneScale = 1, paneTx = 0;
+  let shotSrc = 'assets/01-main.jpg', shotZoom = 1, shotX = 0, shotY = 0;
+  let shotFx = 0.5, shotFy = 0.5;
+  let codeOffset = 0, codeOpacity = 1;
+  let gridOpacity = 0.55;
+  let vign = 'radial-gradient(ellipse 70% 55% at 50% 42%, transparent 0%, rgba(5,7,12,.72) 72%, #05070c 100%)';
+  let scanColor = '34,211,238';
+  let brandText = 'AURORA MUSIC';
+
+  /* ================= S1 钩子 0–6s ================= */
+  if (t < 6.2) {
+    codeOffset = t * 280;
+    codeOpacity = 1;
+    // 1.4s 闪白
+    const flash = Math.max(0, 1 - Math.abs(t - 1.40) / 0.10);
+    if (flash > 0) { glitchAlpha = flash * 0.55; glitchColor = '#22d3ee'; glitchBand = true; }
+    // 3.02s glitch 抖动
+    const gl = Math.max(0, 1 - Math.abs(t - 3.0) / 0.14);
+    if (gl > 0.04) {
+      stageX = (rnd() - .5) * 24 * gl;
+      stageFilter = `hue-rotate(${(rnd() - .5) * 34 * gl}deg) saturate(${1 + gl * 0.5})`;
+      glitchAlpha = Math.max(glitchAlpha, gl * 0.5);
+      glitchColor = '#ef4444';
+      glitchBand = true;
+    }
+    // 5.9s 收尾微抖
+    const gl2 = Math.max(0, 1 - Math.abs(t - 5.95) / 0.12);
+    if (gl2 > 0.04) { stageX = (rnd() - .5) * 16 * gl2; }
+  }
+
+  /* ================= S2 起点 6–13s ================= */
+  else if (t < 13) {
+    codeOffset = 6 * 280 + (t - 6) * 90;
+    codeOpacity = lerp(1, 0.30, easeOut(seg(t, 6, 7.2)));
+
+    // 播放器从底部滑入（8.2s → 9.4s）
+    const pp = easeOut(seg(t, 8.2, 9.4));
+    if (pp > 0) {
+      paneVisible = true;
+      paneH = 729;
+      paneTop = lerp(1920, 800, pp);
+      shotZoom = 1.0;
+    }
+    gridOpacity = 0.45;
+  }
+
+  /* ================= S3 Bug 13–29s ================= */
+  else if (t < 29) {
+    if (!codeIsErr) { setCodeLines(CODE_ERR, 5); codeIsErr = true; }
+
+    let speed = 200;
+    if (t < 18.5) { speed = 215; scanColor = '239,68,68'; }
+    else if (t < 23.8) { speed = 155; scanColor = '239,68,68'; }
+    else { speed = 240; scanColor = '245,158,11'; }
+
+    codeOffset = (t - 13) * speed;
+    codeOpacity = 1;
+    gridOpacity = 0.34;
+    vign = `radial-gradient(ellipse 70% 55% at 50% 42%, transparent 0%, rgba(58,8,8,.30) 70%, #05070c 100%)`;
+
+    paneVisible = true;
+    paneTop = 800;
+    paneH = 729;
+    // 异常抖动
+    if (t < 18.5) paneTx = Math.sin(t * 46) * 3.2;
+    shotZoom = 1.02;
+  }
+
+  /* ================= S4 喜悦 29–35s ================= */
+  else if (t < 35) {
+    if (codeIsErr) { setCodeLines(CODE_MAIN, 6); codeIsErr = false; }
+    codeOffset = (t - 29) * 100;
+    codeOpacity = lerp(1, 0.20, easeOut(seg(t, 29.6, 30.8)));
+    scanColor = '74,222,128';
+    gridOpacity = 0.6;
+
+    // 播放器 29–29.5 快速淡出
+    const pf = 1 - easeOut(seg(t, 29.0, 29.5));
+    paneVisible = pf > 0.01;
+    paneTop = 800;
+    paneH = 729;
+    if (paneVisible) T.playerPane.style.opacity = pf;
+
+    // 冲击波 29.35s
+    shockOn = t > 29.3 && t < 30.7;
+
+    // 绿色闪光
+    const gf = Math.max(0, 1 - Math.abs(t - 29.35) / 0.14);
+    if (gf > 0) { glitchAlpha = gf * 0.62; glitchColor = '#4ade80'; glitchBand = true; }
+
+    // 成功时的轻微上浮抖动（脉冲）
+    if (t > 29.35 && t < 30.2) {
+      const pulse = Math.sin((t - 29.35) * 22) * Math.exp(-(t - 29.35) * 5.5);
+      stageX = pulse * 10;
+    }
+  }
+
+  /* ================= S5 功能 35–53s ================= */
+  else if (t < 53.2) {
+    codeOpacity = 0.17;
+    codeOffset = (t - 35) * 45;
+    gridOpacity = 0.34;
+
+    const sh = SHOTS.find(s => t >= s.in && t < s.out);
+    if (sh) {
+      const p = seg(t, sh.in, sh.out);
+      paneVisible = true;
+      paneH = 729;
+      // 入场：从下浮入 + 淡入
+      const enter = easeOut(seg(t, sh.in, sh.in + 0.55));
+      paneTx = 0;
+      paneScale = 1;
+      paneTop = 420 + (1 - enter) * 46;
+      shotSrc = sh.src;
+      shotZoom = lerp(sh.zoom[0], sh.zoom[1], easeInOut(p));
+      shotFx = sh.fx ?? 0.5;
+      shotFy = sh.fy ?? 0.5;
+      // 用自定义透明度
+      T.playerPane.style.opacity = enter;
+    }
+  }
+
+  /* ================= S6 成果 53–58s ================= */
+  else if (t < 58) {
+    codeOpacity = 0.14;
+    codeOffset = (t - 53) * 40;
+    paneVisible = true;
+    paneTop = 620;
+    paneH = 729;
+    shotSrc = 'assets/01-main.jpg';
+    shotZoom = lerp(1.06, 1.00, easeInOut(seg(t, 53.2, 58)));
+    const a = easeOut(seg(t, 53.2, 54.0));
+    T.playerPane.style.opacity = a;
+  }
+
+  /* ================= S7 收尾 58–60s ================= */
+  else {
+    codeOpacity = 0.20;
+    codeOffset = (t - 58) * 34;
+    gridOpacity = 0.5;
+    const p = seg(t, 58, 60);
+    T.playerPane.style.opacity = (1 - easeOut(clamp(p / 0.35))) * 1;
+    const lp = easeOut(seg(t, 58.15, 59.1));
+    T.outroLogo.style.opacity = lp;
+    T.outroLogo.style.transform = `translateY(${-50 + (1 - lp) * 3.5}%) scale(${lerp(0.95, 1, lp)})`;
+    const sweep = seg(t, 58.5, 59.8);
+    const h1 = T.outroLogo.querySelector('h1');
+    const pos = sweep * 140 - 20;
+    h1.style.background = `linear-gradient(100deg, #ffffff ${pos}%, #22d3ee ${pos + 14}%, #ffffff ${pos + 34}%)`;
+    h1.style.webkitBackgroundClip = 'text';
+    h1.style.backgroundClip = 'text';
+    h1.style.color = 'transparent';
+    h1.style.textShadow = 'none';
+    h1.style.filter = 'drop-shadow(0 0 60px rgba(34,211,238,.85))';
+    brandText = 'AURORA MUSIC';
+  }
+  if (t < 58) T.outroLogo.style.opacity = 0;
+
+  /* ================= 应用 ================= */
+  setCodeScroll(codeOffset);
+  setCodeOpacity(codeOpacity);
+  T.scanline.style.transform = `translateY(${((t * 780) % 2200) - 200}px)`;
+  T.scanline.style.background = `linear-gradient(180deg, transparent 0%, rgba(${scanColor},.09) 45%, rgba(${scanColor},.24) 50%, rgba(${scanColor},.09) 55%, transparent 100%)`;
+  T.grid.style.opacity = gridOpacity;
+  T.vignette.style.background = vign;
+
+  // 播放器面板
+  if (paneVisible) {
+    T.playerPane.style.top = paneTop + 'px';
+    T.playerPane.style.height = paneH + 'px';
+    T.playerPane.style.transform = `translateX(${paneTx}px) scale(${paneScale})`;
+    if (!(t >= 29 && t < 35)) T.playerPane.style.opacity = 1;
+    const glow = parseFloat(T.playerPane.style.opacity || '1');
+    T.paneGlow.style.opacity = glow;
+    T.paneGlow.style.top = (paneTop - 40) + 'px';
+    T.paneGlow.style.height = (paneH + 80) + 'px';
+  } else {
+    T.playerPane.style.opacity = 0;
+    T.paneGlow.style.opacity = 0;
+  }
+  if (T.playerShot.getAttribute('src') !== shotSrc) T.playerShot.src = shotSrc;
+  T.playerShot.style.transform = `scale(${shotZoom}) translate(${shotX}px, ${shotY}px)`;
+  T.playerShot.style.transformOrigin = `${shotFx * 100}% ${shotFy * 100}%`;
+
+  // 冲击波
+  if (shockOn) {
+    const sp = seg(t, 29.32, 30.65);
+    const size = lerp(80, 1700, easeOut(sp));
+    T.shock.style.width = size + 'px';
+    T.shock.style.height = size + 'px';
+    T.shock.style.left = (540 - size / 2) + 'px';
+    T.shock.style.top = (920 - size / 2) + 'px';
+    T.shock.style.opacity = (1 - sp) * 0.95;
+  } else {
+    T.shock.style.opacity = 0;
+  }
+
+  // glitch
+  T.glitchBox.style.opacity = glitchAlpha;
+  if (glitchBand) {
+    // 横向条带故障：几条水平色带，不是全屏白
+    const bands = [];
+    const n = 5;
+    for (let bi = 0; bi < n; bi++) {
+      const y = (bi / n) * 100 + rnd() * 4;
+      const h = 1.2 + rnd() * 3.5;
+      const a = 0.28 + rnd() * 0.4;
+      bands.push(`linear-gradient(180deg, transparent ${y}%, ${glitchColor} ${y}%, ${glitchColor} ${y + h}%, transparent ${y + h}%)`);
+    }
+    T.glitchBox.style.backgroundImage = bands.join(',');
+    T.glitchBox.style.background = 'none';
+    T.glitchBox.style.backgroundImage = bands.join(',');
+    T.glitchBox.style.backgroundBlendMode = 'screen';
+  } else {
+    T.glitchBox.style.backgroundImage = 'none';
+    T.glitchBox.style.background = glitchColor;
+  }
+
+  // 舞台抖动
+  T.stage.style.transform = stageX ? `translateX(${stageX}px)` : 'none';
+  T.stage.style.filter = stageFilter;
+
+  // 文案
+  applyCues(t);
+
+  T.brand.querySelector('span:last-child').textContent = brandText;
+}
+
+window.__render = render;
+window.__DUR = DUR;
+window.__FPS = FPS;
+
+// 初始化代码流（字体加载后读高度才准）
+setCodeLines(CODE_MAIN, 6);
+
+window.__ready = document.fonts.ready.then(() => {
+  // 字体就绪后重新量一次高度（行高可能变）
+  setCodeLines(codeCurrentLines, codeCurrentRepeat);
+  const srcs = ['assets/01-main.jpg', 'assets/02-lyrics.jpg', 'assets/03-eq.jpg', 'assets/04-search.jpg', 'assets/05-settings.jpg'];
+  return Promise.all(srcs.map(s => new Promise(r => {
+    const i = new Image(); i.onload = i.onerror = r; i.src = s;
+  })));
+}).then(() => { render(0); return true; });
+</script>
+</body>
+</html>

@@ -1,0 +1,672 @@
+/**
+ * 原生播放引擎的前端门面
+ *
+ * Rust 侧的解码线程有自己的时钟（真正在播到哪），前端不能靠 `setInterval`
+ * 猜。这个模块做三件事：
+ *
+ * 1. **轮询位置**：每 100ms 拉一次 `native_position`，对外用 `onTick` 分发。
+ *    和旧的 Web Audio 路径接口一致，所以 `store/player.ts` 不用改结构。
+ * 2. **接 `player:spectrum` 事件**：这是 Rust 侧 FFT 算完发出来的，
+ *    带真 `delay_ms`。按 `delay_ms` 排队，到点才交给可视化。
+ * 3. **音量/EQ 映射**：把界面上的 10 段预设折叠到 6 段。
+ */
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { api, type NativeStatus } from "@/lib/api";
+
+type TickListener = (
+  positionMs: number,
+  durationMs: number,
+  playing: boolean,
+  ended?: boolean
+) => void;
+
+export interface SpectrumFrame {
+  bands: number[];
+  /** 这帧还要多久才被听到（毫秒）。解码领先输出时才有值。 */
+  delayMs: number;
+}
+
+/** 6 段中心频率，和 Rust 侧 `BAND_FREQS` 一致 */
+export const NATIVE_BANDS_HZ = [60, 150, 400, 1000, 2400, 15000];
+
+/** 界面的 10 段（ISO_BANDS）→ 原生 6 段：按频率就近取，空档就取相邻平均 */
+export function foldTenToSix(gains10: number[]): number[] {
+  const iso = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  return NATIVE_BANDS_HZ.map((target) => {
+    // 找到最近的 ISO 中心
+    let best = 0;
+    let bestDist = Infinity;
+    iso.forEach((f, i) => {
+      const d = Math.abs(Math.log2(f / target));
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    });
+    return gains10[best] ?? 0;
+  });
+}
+
+/**
+ * 「引擎尚未就绪」的统一判断。
+ *
+ * 后端在 `Engine::send` / `swap_output` 里返回这两句之一。
+ * 它们表达的是"还没建好 / 刚被拆掉"，属于**正常的瞬时状态**，
+ * 不是故障 —— 刷新页面、切换独占、重建输出时都会短暂出现。
+ *
+ * 🔴 以前这里直接 rethrow，错误冒到 `window.unhandledrejection`，
+ *    被 main.tsx 的诊断钩子整屏渲染成「Promise 未捕获」（实测红屏，
+ *    用户报告时间 2026-12-12 18:24，日志实证 `[99.937s] pause 失败: 解码线程未启动`）。
+ *    这类错误重试也没意义（下一次 start 会自动建），所以静默丢弃是正确的。
+ *    真正的失败（设备被占、格式不支持）仍然照常 throw。
+ */
+function isEngineNotReady(e: unknown): boolean {
+  const msg = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+  return msg.includes("解码线程未启动") || msg.includes("解码线程已退出");
+}
+
+class NativeEngine {
+  private tickListeners = new Set<TickListener>();
+  private spectrumListeners = new Set<(f: SpectrumFrame) => void>();
+  private pollTimer = 0;
+  /** 看门狗定时器（700ms）。必须存句柄，否则 dispose 清不掉 → 泄漏 + 重复 IPC */
+  private watchdogTimer = 0;
+  private unlisten: UnlistenFn | null = null;
+  /** 设备掉线事件订阅句柄（单独存，dispose 时一起清） */
+  private unlistenDeviceLost: UnlistenFn | null = null;
+  private lastDuration = 0;
+  private started = false;
+  private pendingSpectrum: { due: number; bands: number[] }[] = [];
+  private spectrumTimer = 0;
+  /** 最近一次 start 的参数，重建时复用 */
+  private lastOptions = {
+    device: null as string | null,
+    matchSourceRate: false,
+    sourceRate: undefined as number | undefined,
+    exclusive: undefined as boolean | undefined,
+  };
+  private lastKnownPosition = 0;
+  private lastKnownPlaying = false;
+  private lastPath: string | null = null;
+  /** 后端是否报告过 running=true */
+  private engineReady = false;
+  /** 上次重建的时间（毫秒），用于熔断 */
+  private lastRebuildAt = 0;
+  private rebuildCount = 0;
+
+  /**
+   * 🔴 独占「抖动风暴」窗口（照 WaveFlow `rebuild.rs` 的 FlapWindow）。
+   *
+   * 部分板载声卡（实测 Realtek）在 WASAPI 独占抢占后**立刻重置设备**，
+   * 于是每次重新进入独占又触发一次重置 → 重建 → 又被重置 → 无限抖动。
+   * 用户听到的就是「2 秒一段循环」。
+   *
+   * WaveFlow 的判据：`EXCLUSIVE_FLAP_THRESHOLD = 3` 次设备丢失，
+   * 落在 `EXCLUSIVE_FLAP_WINDOW = 12s` 窗口内 → 判定为抖动，
+   * **抑制本次会话的独占**，退回共享模式（还能正常听歌），
+   * 而不是继续抢设备把整机音频拖垮。
+   *
+   * 注意与 `lastRebuildAt` 的分工：
+   *   · `lastRebuildAt` 是「节流」—— 10s 内最多重建 1 次，防误判；
+   *   · 本窗口是「熔断」—— 短时间内抖太多次，说明设备真的不合作，
+   *     直接放弃独占，不再重试。
+   */
+  private flapStamps: number[] = [];
+  /** 本会话已因抖动风暴抑制独占（不再自动重试，直到用户手动开） */
+  private exclusiveSuppressed = false;
+  /**
+   * 重建进行中。
+   *
+   * P1 之后「设备掉线事件」和「看门狗轮询」是两条独立通路，
+   * 它们几乎同时发现同一个掉线（事件先到，轮询 700ms 后跟上）。
+   * 没有这个标志，后者要靠 10s 节流挡住 —— 能挡住，但会写一条
+   * 「跳过重建」的日志，用户看日志会误以为出了问题。
+   * 有它就静默返回，日志干净。
+   */
+  private rebuilding = false;
+  /**
+   * 用户最后一次手动 seek 的时间戳。
+   * 重建恢复位置时，如果这个时间晚于「重建开始」，说明用户在重建/断开期间
+   * 自己拖过进度条 —— 以用户的为准，不要把他拽回旧位置。
+   */
+  private lastUserSeekAt = 0;
+  private lastUserSeekPos = 0;
+  /** 独占是否生效（由 nativeStart / nativeSetExclusive 的返回记录） */
+  private exclusiveEngaged = false;
+
+  async start(options: {
+    device?: string | null;
+    matchSourceRate?: boolean;
+    sourceRate?: number;
+    exclusive?: boolean;
+    /** false = 切歌路径，重建后不要恢复旧曲位置（由 playFile 装载新曲） */
+    resume?: boolean;
+  } = {}): Promise<NativeStatus> {
+    this.lastOptions = {
+      device: options.device ?? null,
+      matchSourceRate: options.matchSourceRate ?? false,
+      sourceRate: options.sourceRate,
+      exclusive: options.exclusive,
+    };
+    // 轮询必须在**任何 await 之前**建立。
+    // 之前它写在 await api.nativeStart() 之后：start 一旦抛错，
+    // 后面的代码全部不执行 → 轮询永不启动 → 位置永远显示 00:00、
+    // 频谱永远是空的。而引擎其实在正常出声（日志可证），
+    // 于是变成"有声音但界面完全不动"。
+    this.ensurePolling();
+    return api.nativeStart(
+      options.device ?? null,
+      options.matchSourceRate ?? false,
+      options.sourceRate,
+      options.exclusive,
+      options.resume
+    ).then((st) => {
+      this.engineReady = st.running;
+      this.exclusiveEngaged = st.exclusive_engaged;
+      return st;
+    });
+  }
+
+  /**
+   * 把设置里持久化的独占开关同步给后端。
+   * 后端那个标志是内存态，重启即丢。
+   *
+   * 🔴 必须 on 和 off 都同步。
+   * 之前这里写着 `if (!on) return` —— 关闭状态从没推给后端，
+   * 于是「关掉开关，引擎仍按独占跑」；新开会话时更明显：
+   * 设置里是 false，后端残留 true，界面和实际完全反着。
+   */
+  syncExclusiveFromSettings(on: boolean) {
+    return api
+      .nativeSetExclusive(on)
+      .then((st) => {
+        this.exclusiveEngaged = st.exclusive_engaged;
+        void api.nativeLog(
+          `同步独占开关=${on ? "on" : "off"} · 生效=${st.exclusive_engaged}`
+        );
+      })
+      .catch((e) => {
+        void api.nativeLog(`同步独占开关失败: ${e}`);
+      });
+  }
+
+  /** 引擎是否已经起来（轮询建好且至少 start 过一次） */
+  isRunning() {
+    return this.started && this.engineReady;
+  }
+
+  /** 建立轮询与频谱订阅（幂等） */
+  ensurePolling() {
+    if (this.started) return;
+    this.started = true;
+    this.startPolling();
+    void this.subscribeSpectrum();
+    void this.subscribeDeviceLost();
+  }
+
+  /**
+   * 🔴 P1：设备掉线的**事件驱动**重建（比轮询快最多 700ms）。
+   *
+   * 后端 `exclusive.rs` 在写设备失败（`AUDCLNT_E_DEVICE_INVALIDATED` 等）
+   * 时置 `alive=false` 并立刻发这个事件。没有它的话，只能靠 700ms 一次的
+   * 看门狗轮询发现 —— 掉线到重建之间用户是完全无声的，多等一拍就多一段空白。
+   *
+   * 重建本身走的还是 `rebuild()`：那里有节流（10s 1 次）和
+   * P0 的抖动风暴熔断（12s 3 次即抑制独占），所以这里可以放心直接调。
+   */
+  private async subscribeDeviceLost() {
+    this.unlistenDeviceLost?.();
+    this.unlistenDeviceLost = await listen<string>("player:device-lost", (e) => {
+      void api
+        .nativeLog(`收到设备掉线事件：${e.payload}，立即重建`)
+        .catch(() => undefined);
+      // P0 熔断：抖太多次就先放弃独占，别再抢设备
+      if (this.recordExclusiveFlap()) {
+        this.exclusiveSuppressed = true;
+        void api
+          .nativeLog("独占抖动风暴（事件路径）：12 秒内 3 次，退回共享模式")
+          .catch(() => undefined);
+        this.setExclusive(false)
+          .then(() => this.refreshStatus())
+          .catch(() => undefined);
+        return;
+      }
+      void this.rebuild();
+    });
+  }
+
+  private startPolling() {
+    window.clearInterval(this.pollTimer);
+    let lastServed = -1;
+    let stuckTicks = 0;
+    // 独占恢复中标志，避免同一时刻发起多次重建
+    let recoveringExclusive = false;
+    this.pollTimer = window.setInterval(() => {
+      void api
+        .nativePosition()
+        .then(async (res) => {
+          // 同一 tick 里顺带问一次"是否播完"：后端是权威判断
+          // （解码 EOF + ring 播空），不依赖位置阈值，避免了各种误判。
+          const ended = res ? await api.nativeEnded().catch(() => false) : false;
+          if (!res) return;
+          const [pos, dur, playing] = res;
+          if (dur > 0) this.lastDuration = dur;
+          this.lastKnownPosition = pos;
+          this.lastKnownPlaying = playing;
+          this.tickListeners.forEach((cb) => cb(pos, this.lastDuration, playing, ended));
+        })
+        .catch(() => {});
+    }, 100);
+
+    // 看门狗：声称在播，但输出流一帧都没送出去 → 重建一次。
+    // 这是「点了播放没声音、切一首才好」的自动兜底：
+    // cpal 在部分设备上会返回一个"成功"但实际没启动的流。
+    // 🔴 必须先 clearInterval：否则重复调用会挂多个看门狗，叠加重建。
+    window.clearInterval(this.watchdogTimer);
+    this.watchdogTimer = window.setInterval(() => {
+      void api
+        .nativeDiag()
+        .then((d) => {
+          if (!d.playing) {
+            lastServed = -1;
+            stuckTicks = 0;
+            return;
+          }
+          // 独占模式：**只看 alive，不看帧数**。
+          //
+          // 之前的教训是帧数恒为 0 导致无限重建；现在帧数统一读
+          // `flags.frames_out`（共享/独占都累加），但为了稳妥仍然
+          // 不用帧数判断独占，只用 `alive`：
+          // 设备被撤销（AUDCLNT_E_DEVICE_INVALIDATED）时后端会置
+          // alive=false，这时才重建一次把设备抢回来。
+          if (this.exclusiveEngaged) {
+            if (d.alive) {
+              lastServed = -1;
+              stuckTicks = 0;
+              return;
+            }
+            // 已被抑制：不再尝试独占，直接当共享模式处理。
+            // 少了这一句，`exclusiveEngaged` 还是 true，
+            // 看门狗会每 700ms 重复走一遍"发现失效 → 抑制"的分支，刷屏且无效。
+            if (this.exclusiveSuppressed) {
+              lastServed = -1;
+              stuckTicks = 0;
+              return;
+            }
+            // 🔴 抖动风暴熔断（P0，照 WaveFlow）。
+            //    设备在 12s 内丢了 3 次以上 → 这不是偶发故障，
+            //    是「抢到独占就被重置」的死循环（Realtek 板载常见）。
+            //    继续抢只会让整机音频反复中断，用户听到「2 秒一段循环」。
+            //    此时放弃独占、退回共享模式 —— 音质略降，但能正常听完一整首。
+            if (this.recordExclusiveFlap()) {
+              this.exclusiveSuppressed = true;
+              recoveringExclusive = false;
+              void api.nativeLog(
+                "独占抖动风暴：12 秒内设备丢失 3 次，已抑制独占并退回共享模式（可在设置里手动重开）"
+              );
+              this.setExclusive(false)
+                .then(() => this.refreshStatus())
+                .catch((e) => void api.nativeLog(`退回共享失败: ${e}`));
+              return;
+            }
+            if (!recoveringExclusive) {
+              recoveringExclusive = true;
+              void api.nativeLog("独占输出已失效，尝试重建");
+              this.setExclusive(true)
+                .then(() => {
+                  // 后端是后台线程重建的，立即返回的是"切换前"的状态。
+                  // 等 2.5 秒（重建 + 重新装载）后再刷新一次真实状态。
+                  window.setTimeout(() => {
+                    void this.refreshStatus();
+                  }, 2500);
+                })
+                .catch((e) => void api.nativeLog(`重建独占失败: ${e}`))
+                .finally(() => {
+                  recoveringExclusive = false;
+                });
+            }
+            return;
+          }
+          if (d.frames_served === lastServed) {
+            stuckTicks++;
+            if (stuckTicks >= 3) {
+              stuckTicks = 0;
+              void api.nativeLog(
+                `看门狗触发：帧 ${d.frames_served} / 错误 ${d.errors} / 存活 ${d.alive} / 设备 ${d.device} / 位置 ${d.position_ms} / playing ${d.playing}，开始重建`
+              );
+              void this.rebuild();
+            }
+          } else {
+            stuckTicks = 0;
+          }
+          lastServed = d.frames_served;
+        })
+        .catch(() => {});
+    }, 700);
+  }
+
+  /**
+   * 记录一次独占抖动，返回是否**触顶**（应当抑制独占）。
+   *
+   * 照 WaveFlow：`THRESHOLD = 3` 次落在 `WINDOW = 12s` 内即判定抖动。
+   * 落在窗口外的时间戳会被清掉重新计数 —— 判定的是「短时间内反复」，
+   * 不是「历史累计」，偶发一两次掉线不该被永久惩罚。
+   */
+  private recordExclusiveFlap(): boolean {
+    const THRESHOLD = 3;
+    const WINDOW = 12_000;
+    const now = Date.now();
+    this.flapStamps = this.flapStamps.filter((t) => now - t < WINDOW);
+    this.flapStamps.push(now);
+    if (this.flapStamps.length < THRESHOLD) return false;
+    this.flapStamps = [];
+    return true;
+  }
+
+  /** 重建输出流并恢复到当前位置（看门狗与用户手动恢复都走这里） */
+  async rebuild() {
+    // 重建熔断：10 秒内最多重建 1 次。
+    // 没有这道闸，看门狗一旦误判就会无限重建 ——
+    // 每次重建都会重新装载 + 重新 seek，用户听到的是"2 秒一段循环"。
+    const now = Date.now();
+    // P1 之后「设备掉线事件」和「看门狗轮询」是两条独立通路，
+    // 几乎同时发现同一次掉线。已在重建就让路，避免重复装载 + 重复 seek。
+    if (this.rebuilding) return;
+    if (now - this.lastRebuildAt < 10_000) {
+      void api.nativeLog(
+        `看门狗跳过重建（${Math.round((now - this.lastRebuildAt) / 1000)}s 前刚重建过）`
+      );
+      return;
+    }
+    this.rebuildCount += 1;
+
+    const opts = this.lastOptions;
+    const wasPlaying = this.lastKnownPlaying;
+    /**
+     * 🔴 P2：重建恢复位置 —— **用户在重建期间拖过就以用户的为准**。
+     *
+     * 场景：设备突然掉线 → 看门狗发现 → 重建要 2.5 秒。
+     * 这 2.5 秒里界面还能拖进度条，用户以为控制生效了。
+     * 若一律用 `lastKnownPosition`（掉线那一刻的旧位置），
+     * 重建完成会把他拽回掉线前 —— 看起来就是"拖了没用"。
+     *
+     * 判据：`lastUserSeekAt` 晚于本次重建开始 → 用 `lastUserSeekPos`。
+     * 这对应 WaveFlow `ParkedSession.seeked` 那个字段的语义。
+     *
+     * ⚠️ 必须在 `nativeStart` **之后**再算，不能提前：
+     *    重建本身要 2.5 秒，用户完全可能在这 2.5 秒中途才拖。
+     *    提前算就漏掉这半段，正好是最常见的场景。
+     */
+    const pickPosition = () => {
+      if (this.lastUserSeekAt >= now) {
+        void api.nativeLog(
+          `重建期间用户拖动到 ${this.lastUserSeekPos}ms，以用户位置为准（原位置 ${this.lastKnownPosition}ms）`
+        );
+        return this.lastUserSeekPos;
+      }
+      return this.lastKnownPosition;
+    };
+
+    this.rebuilding = true;
+    this.lastRebuildAt = now;
+    try {
+      await api.nativeStop();
+      // resume=false：位置恢复由本函数下面的 nativeSeek(pos) 统一负责，
+      // 不让后端 restore_after_rebuild 再恢复一次旧曲位置（会双重 seek）。
+      const st = await api.nativeStart(opts.device, opts.matchSourceRate, opts.sourceRate, undefined, false);
+      // 到这里已经过去 2.5s 左右，此时才决定用哪个位置
+      const pos = pickPosition();
+      void api.nativeLog(
+        `重建完成：running=${st.running} device=${st.device} rate=${st.sample_rate} fmt=${st.sample_format}，恢复到 ${pos}ms`
+      );
+      // 重建后必须重新装载文件，否则解码线程没有内容可解
+      if (this.lastPath) await api.nativeLoad(this.lastPath);
+      if (pos > 0) await api.nativeSeek(pos);
+      if (wasPlaying) await api.nativePlay();
+    } catch (e) {
+      void api.nativeLog(`重建失败：${e}`);
+    } finally {
+      this.rebuilding = false;
+    }
+  }
+
+  private async subscribeSpectrum() {
+    // 幂等：重复调用（dev 模式 StrictMode 双跑 effect）时必须先解绑旧的，
+    // 否则会挂上两个 listener → 频谱事件被处理两遍，dev 下明显变卡。
+    this.unlisten?.();
+    this.unlisten = null;
+    this.unlisten = await listen<{ bands: number[]; delay_ms: number }>(
+      "player:spectrum",
+      (e) => {
+        const now = performance.now();
+        const due = now + (e.payload.delay_ms ?? 0);
+        // 比队尾还早 → 说明刚 seek / 换歌，旧帧作废
+        while (
+          this.pendingSpectrum.length &&
+          this.pendingSpectrum[this.pendingSpectrum.length - 1].due > due
+        ) {
+          this.pendingSpectrum.pop();
+        }
+        this.pendingSpectrum.push({ due, bands: e.payload.bands });
+        if (this.pendingSpectrum.length > 120) this.pendingSpectrum.shift();
+      }
+    );
+    // 到点派发：delay_ms 的意义就在这里 —— 解码跑在前面，显示要等
+    window.clearInterval(this.spectrumTimer);
+    this.spectrumTimer = window.setInterval(() => {
+      const now = performance.now();
+      while (this.pendingSpectrum.length && this.pendingSpectrum[0].due <= now) {
+        const frame = this.pendingSpectrum.shift()!;
+        this.spectrumListeners.forEach((cb) => cb({ bands: frame.bands, delayMs: 0 }));
+      }
+    }, 16);
+  }
+
+  onTick(cb: TickListener) {
+    this.tickListeners.add(cb);
+    return () => {
+      this.tickListeners.delete(cb);
+    };
+  }
+
+  /**
+   * 引擎最近一次上报的播放位置（毫秒）。
+   *
+   * 与 store 里的 `position` 不同：store 那份是**节流后**的 UI 值
+   * （变化不足 60ms 不写），用它判断"是否卡住"会误报。
+   * 这里直接给 100ms 轮询拿到的原始值，适合做健康检查。
+   */
+  getKnownPosition() {
+    return this.lastKnownPosition;
+  }
+
+  onSpectrum(cb: (f: SpectrumFrame) => void) {
+    this.spectrumListeners.add(cb);
+    return () => {
+      this.spectrumListeners.delete(cb);
+    };
+  }
+
+  load(path: string) {
+    this.lastPath = path;
+    return api.nativeLoad(path).catch((e) => {
+      if (isEngineNotReady(e)) return;
+      throw e;
+    });
+  }
+
+  /** 装载并立即起播（一次 IPC，照 WaveFlow 的 LoadAndPlay） */
+  playFile(path: string) {
+    this.lastPath = path;
+    // 🔴 切歌 = 全新曲目，位置状态必须清零。
+    // 这些字段是「当前曲目内」的语义：一旦残留上一首的末尾位置，
+    // 任何一次重建（device-lost / 看门狗）都会把新歌 seek 到旧末尾，
+    // 用户听到的就是「新歌唱一两句就跳走」。轮询 100ms 后会写回真实值。
+    this.lastKnownPosition = 0;
+    this.lastUserSeekAt = 0;
+    this.lastUserSeekPos = 0;
+    // F2：时长也要清。上一首 dur 残留时，切歌窗口内 dur>0 用的是旧值，
+    // 新曲位置的 clamp / atTail 判断都会被它带偏。
+    this.lastDuration = 0;
+    void api.nativeLog(`playFile 切歌：位置/时长状态归零 → ${path.split(/[\\/]/).pop() ?? path}`);
+    return api.nativePlayFile(path).catch((e) => {
+      if (isEngineNotReady(e)) {
+        // 🔴 这里不能只 return —— playIndex 会以为装载成功，
+        //    store 里 playing 保持 true，界面显示"在播"但引擎是空的
+        //    （进度条不动、点暂停走暂停分支）。必须明确告诉调用方"没装上"，
+        //    让它把 playing 复原并提示用户重试。
+        throw new Error("引擎正在重建，请再点一次播放");
+      }
+      throw e;
+    });
+  }
+
+  play() {
+    return api.nativePlay().catch((e) => {
+      if (isEngineNotReady(e)) return;
+      void api.nativeLog(`play 失败: ${e}`);
+      throw e;
+    });
+  }
+
+  pause() {
+    return api.nativePause().catch((e) => {
+      if (isEngineNotReady(e)) return;
+      void api.nativeLog(`pause 失败: ${e}`);
+      throw e;
+    });
+  }
+
+  seek(ms: number) {
+    // Rust 侧是 `native_seek(ms: u64)`，Tauri 会拒绝浮点数。
+    // 进度条算出来的是 `ratio * duration`，天生带小数，必须在这里取整。
+    // 之前没取整 → 每次 seek 都报 "invalid type: floating point"，
+    // 而错误被吞掉 → 表现成"拖了松手就回原位、声音不跳"。
+    const at = Math.max(0, Math.round(ms));
+    // 🔴 记下「用户主动拖到哪」。
+    //    重建恢复位置时如果这个时间晚于重建开始，说明用户在掉线/重建期间
+    //    自己拖过进度 —— 以用户的为准（P2，照 WaveFlow 的 `seeked` 标记）。
+    //    没有这个标记，用户拖到 2:30、恰好赶上重建，会被拽回 1:10。
+    this.lastUserSeekAt = Date.now();
+    this.lastUserSeekPos = at;
+    return api.nativeSeek(at).catch((e) => {
+      if (isEngineNotReady(e)) return;
+      throw e;
+    });
+  }
+
+  setVolume(percent: number) {
+    return api.nativeSetVolume(Math.max(0, Math.min(100, percent)) / 100);
+  }
+
+  /** 把 10 段界面增益折叠成 6 段，旁路由 enabled 控制 */
+  setEq(enabled: boolean, gains10: number[]) {
+    // 诊断：记录 IPC 往返耗时。用户反馈"切换音效延迟几秒才生效"，
+    // 需要确认慢在 IPC 排队，还是慢在别处。
+    const t0 = performance.now();
+    return api.nativeSetEq(enabled, foldTenToSix(gains10)).then((r) => {
+      const ms = performance.now() - t0;
+      if (ms > 120) {
+        void api.nativeLog(`⚠ setEq 耗时 ${ms.toFixed(0)}ms (enabled=${enabled})`).catch(() => undefined);
+      }
+      return r;
+    });
+  }
+
+  setSpectrumEnabled(on: boolean) {
+    return api.nativeSetSpectrum(on);
+  }
+
+  get status() {
+    return api.nativeStatus();
+  }
+
+  get devices() {
+    return api.nativeDevices();
+  }
+
+  setExclusive(on: boolean) {
+    return api.nativeSetExclusive(on);
+  }
+
+  /**
+   * 用户手动重开独占时调用：清掉「抖动风暴」的抑制状态，允许再试。
+   *
+   * 为什么要显式清：抑制是**会话级**的，判据是「这台设备刚才抖了三次」。
+   * 用户可能换了设备、插了 DAC、重启了声卡驱动 —— 情况已经不同，
+   * 不该因为十几秒前的历史就永久禁用独占。
+   * 自动重连路径**不调用**这个方法，否则抑制就形同虚设。
+   */
+  clearExclusiveSuppression() {
+    this.exclusiveSuppressed = false;
+    this.flapStamps = [];
+  }
+
+  /** 当前是否因抖动风暴被抑制独占（UI 可据此提示用户） */
+  get isExclusiveSuppressed() {
+    return this.exclusiveSuppressed;
+  }
+
+  /** 把诊断信息写进后端日志文件 */
+  log(msg: string) {
+    return api.nativeLog(msg).catch(() => {});
+  }
+
+  /** 设置动态处理链（次声/动态低频/激励/压缩/加宽/混响） */
+  setDynamics(stages: Record<string, unknown>) {
+    const t0 = performance.now();
+    return api.nativeSetDynamics(stages).then((r) => {
+      const ms = performance.now() - t0;
+      if (ms > 120) {
+        void api.nativeLog(`⚠ setDynamics 耗时 ${ms.toFixed(0)}ms`).catch(() => undefined);
+      }
+      return r;
+    });
+  }
+
+  /** 主动刷新一次引擎状态（后台重建完成后调用） */
+  async refreshStatus(): Promise<NativeStatus | null> {
+    try {
+      const st = await api.nativeStart(
+        this.lastOptions.device ?? null,
+        this.lastOptions.matchSourceRate ?? false,
+        this.lastOptions.sourceRate,
+        this.exclusiveEngaged,
+        // 只是读状态，不是恢复播放位置；不要触发后端 restore_after_rebuild
+        false
+      );
+      this.exclusiveEngaged = st.exclusive_engaged;
+      this.engineReady = st.running;
+      return st;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 查音频文件的源采样率（Hz），"跟随采样率"要用 */
+  probeRate(path: string) {
+    return api.nativeProbeRate(path);
+  }
+
+  /** 是否已播到自然结尾（后端权威判断：EOF + ring 播空） */
+  ended() {
+    return api.nativeEnded();
+  }
+
+  /** 读文件真实时长（毫秒），用于库中 duration 为 0 时兜底 */
+  durationOf(path: string) {
+    return api.nativeDurationOf(path);
+  }
+
+  dispose() {
+    window.clearInterval(this.pollTimer);
+    window.clearInterval(this.spectrumTimer);
+    window.clearInterval(this.watchdogTimer);
+    this.unlisten?.();
+    this.unlisten = null;
+    this.unlistenDeviceLost?.();
+    this.unlistenDeviceLost = null;
+  }
+}
+
+export const native = new NativeEngine();

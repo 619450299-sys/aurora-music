@@ -1,0 +1,567 @@
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  AlertCircle,
+  CheckCircle2,
+  CloudOff,
+  History,
+  Loader2,
+  Music4,
+  Search,
+  TimerOff,
+  TriangleAlert,
+  Download,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "@/lib/api";
+import { useRemoteCover } from "@/lib/cover";
+import { formatTime } from "@/lib/format";
+import {
+  QUALITY_LABEL,
+  type Quality,
+  type SearchResponse,
+  type SearchResult,
+  type SourceState,
+  type SourceStatus,
+} from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { toast } from "@/store/toast";
+import { Badge } from "./ui/Badge";
+import { Button } from "./ui/Button";
+import { Command, CommandItem } from "./ui/Command";
+
+// ---------------------------------------------------------------- 搜索历史
+
+const HISTORY_KEY = "aurora.searchHistory";
+const HISTORY_MAX = 5;
+
+function loadHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === "string").slice(0, HISTORY_MAX) : [];
+  } catch {
+    // 存储损坏不该让搜索不能用
+    return [];
+  }
+}
+
+function pushHistory(prev: string[], keyword: string): string[] {
+  const k = keyword.trim();
+  if (!k) return prev;
+  // 去重后插到最前，只保留最近 HISTORY_MAX 条
+  return [k, ...prev.filter((x) => x !== k)].slice(0, HISTORY_MAX);
+}
+
+function saveHistory(list: string[]) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+  } catch (e) {
+    console.warn("[search] 保存搜索历史失败:", e);
+  }
+}
+
+/** 搜索中 / 无结果 / 部分源失败 / 完成 —— 四种状态都要有明确反馈 */
+type Phase = "idle" | "searching" | "done";
+
+interface Props {
+  preferred: Quality;
+  /** 选中某条结果 → 交给下载队列 */
+  onDownload(result: SearchResult): Promise<void> | void;
+}
+
+export function SearchPanel({ preferred, onDownload }: Props) {
+  const [query, setQuery] = useState("");
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [resp, setResp] = useState<SearchResponse | null>(null);
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState(-1);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [history, setHistory] = useState<string[]>(() => loadHistory());
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  // 点搜索框以外的地方就收起历史
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setHistoryOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setHistoryOpen(false);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [historyOpen]);
+
+  const run = useCallback(
+    async (q: string) => {
+      const text = q.trim();
+      if (!text) return;
+      setPhase("searching");
+      setError("");
+      setSelected(-1);
+      setHistoryOpen(false);
+      // 只在真正发起搜索时记历史（不是每敲一个字）
+      setHistory((prev) => {
+        const next = pushHistory(prev, text);
+        saveHistory(next);
+        return next;
+      });
+      try {
+        const r = await api.musicSearch(text, preferred);
+        setResp(r);
+        setPhase("done");
+        // 默认高亮第一条有音频的
+        const i = r.results.findIndex((x) => x.effectiveQuality !== null);
+        setSelected(i);
+      } catch (e) {
+        // 聚合层理论上不抛错（单源失败走 sources），走到这里说明是 IPC 层问题
+        setError(String(e));
+        setPhase("done");
+        setResp(null);
+      }
+    },
+    [preferred]
+  );
+
+  // 偏好音质变了：已有结果要按新链重算「实得音质」。
+  // 不重新搜索（浪费请求），本地用同一套语义重算。
+  const results = useMemo(() => recalc(resp?.results ?? [], preferred), [resp, preferred]);
+
+  const pick = useCallback(
+    async (r: SearchResult) => {
+      if (r.effectiveQuality === null) {
+        // 原因已经写在行里了，这里不再弹 toast —— 之前那个 toast
+        // 还被弹窗挡在底层，用户以为点了没反应
+        return;
+      }
+      const key = `${r.sourceId}:${r.trackId}`;
+      setBusyId(key);
+      try {
+        await onDownload(r);
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [onDownload]
+  );
+
+  const failed = resp?.sources.filter((s) => s.state === "timeout" || s.state === "error") ?? [];
+
+  return (
+    // 高度靠自身撑开：ScrollBody 是滚动容器而非 flex 父级，
+    // 子元素的 `h-full` / `flex-1` 拿不到可用高度。
+    // 这里直接给结果区一个与弹窗匹配的高度（767 外框 - 头部/搜索框/状态条/内边距）。
+    <div className="flex min-h-full flex-col">
+      {/* 搜索框 */}
+      <div
+        ref={wrapRef}
+        className="relative flex items-center gap-2 rounded-ctl bg-white/65 px-3 py-2 ring-1 ring-white/80 focus-within:ring-2 focus-within:ring-[var(--accent-soft)]"
+      >
+        <Search size={14} className="shrink-0 text-ink-3" />
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setHistoryOpen(true);
+          }}
+          onFocus={() => setHistoryOpen(true)}
+          // 不用 onBlur 关下拉：点历史项时 blur 会先触发，
+          // 下拉消失导致点击落空。改成点外部关闭（见 wrapRef 的监听）。
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && selected < 0) void run(query);
+            if (e.key === "Escape") setHistoryOpen(false);
+          }}
+          placeholder="搜索歌名、歌手，例如「晴天」或「周杰伦」"
+          className="w-full bg-transparent text-[12.5px] font-medium text-ink outline-none placeholder:text-ink-3"
+        />
+        <Button
+          variant="soft"
+          size="xs"
+          className="shrink-0 whitespace-nowrap"
+          disabled={phase === "searching" || !query.trim()}
+          onClick={() => void run(query)}
+        >
+          {phase === "searching" ? <Loader2 size={12} className="animate-spin" /> : "搜索"}
+        </Button>
+
+        {/* 搜索历史：最近 5 条，点一下直接填进输入框并搜索 */}
+        <AnimatePresence>
+          {historyOpen && history.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.15 }}
+              className="absolute left-0 right-0 top-[calc(100%+4px)] z-[135] overflow-hidden rounded-[12px] border border-white/70 bg-[rgba(255,255,255,0.95)] p-1 backdrop-blur-xl shadow-[0_22px_44px_-24px_rgba(30,32,80,0.55)]"
+            >
+              <div className="flex items-center px-2 pb-1 pt-1">
+                <span className="text-[9.5px] font-semibold tracking-wide text-ink-3">
+                  最近搜索
+                </span>
+                <button
+                  className="ml-auto text-[9.5px] font-medium text-ink-3 transition-colors hover:text-[#B71F35]"
+                  // 用 onMouseDown 而不是 onClick：onBlur 会先触发把下拉关掉
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setHistory([]);
+                    saveHistory([]);
+                  }}
+                >
+                  清空
+                </button>
+              </div>
+              {history.map((h) => (
+                <div
+                  key={h}
+                  className="group/h flex cursor-pointer items-center gap-2 rounded-[8px] px-2 py-[6px] text-[11.5px] font-medium text-ink-2 transition-colors hover:bg-white/80 hover:text-ink"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setQuery(h);
+                    setHistoryOpen(false);
+                    void run(h);
+                  }}
+                >
+                  <History size={11} className="shrink-0 text-ink-3" />
+                  <span className="min-w-0 flex-1 truncate">{h}</span>
+                  <button
+                    className="shrink-0 opacity-0 transition-opacity group-hover/h:opacity-100"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setHistory((prev) => {
+                        const next = prev.filter((x) => x !== h);
+                        saveHistory(next);
+                        return next;
+                      });
+                    }}
+                  >
+                    <X size={10} className="text-ink-3 hover:text-[#B71F35]" />
+                  </button>
+                </div>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* 源状态条：成功的静默，失败/超时的显式列出 */}
+      {resp && phase === "done" && (
+        <SourceStrip sources={resp.sources} elapsedMs={resp.elapsedMs} />
+      )}
+
+      {/* 错误（IPC 层） */}
+      {error && (
+        <div className="mt-3 flex items-start gap-2 rounded-ctl bg-[rgba(240,67,92,0.1)] px-3 py-2 text-[11.5px] font-medium leading-relaxed text-[#B71F35]">
+          <TriangleAlert size={13} className="mt-0.5 shrink-0" />
+          {error}
+        </div>
+      )}
+
+      {/* 结果区：高度跟弹窗对齐，条数少时下方是列表底而非整片空白 */}
+      <div className="mt-2 flex min-h-0 flex-1 flex-col">
+        <AnimatePresence mode="wait" initial={false}>
+          {/* 还没搜过：给一句引导 + 示例词。内容区高度是固定的，
+              否则这里会是一大片空白 */}
+          {phase === "idle" && !query.trim() && (
+            <motion.div
+              key="idle"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="flex flex-1 flex-col items-center justify-center gap-2 py-10 text-center"
+            >
+              <Music4 size={22} className="text-ink-3/45" strokeWidth={1.6} />
+              <p className="text-[12px] font-medium text-ink-2">输入歌名或歌手开始搜索</p>
+              <p className="text-[10.5px] leading-relaxed text-ink-3">
+                三个音源会并发查询，结果合并去重后按可用音质排序
+              </p>
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5">
+                {["晴天", "周杰伦", "陈奕迅 十年"].map((k) => (
+                  <button
+                    key={k}
+                    className="pill h-6 px-2 text-[10.5px]"
+                    onClick={() => {
+                      setQuery(k);
+                      void run(k);
+                    }}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+
+          {phase === "searching" && (
+            <motion.div
+              key="loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="flex flex-col gap-1.5"
+            >
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="flex items-center gap-2.5 rounded-[11px] bg-white/35 px-2.5 py-2"
+                  style={{ opacity: 1 - i * 0.22 }}
+                >
+                  <div className="h-9 w-9 shrink-0 animate-pulse rounded-[9px] bg-white/70" />
+                  <div className="flex-1 space-y-1.5">
+                    <div className="h-2.5 w-2/5 animate-pulse rounded bg-white/80" />
+                    <div className="h-2 w-1/4 animate-pulse rounded bg-white/60" />
+                  </div>
+                </div>
+              ))}
+              <p className="mt-1 text-center text-[10.5px] text-ink-3">
+                正在并发查询各音源…
+              </p>
+            </motion.div>
+          )}
+
+          {phase === "done" && results.length === 0 && !error && (
+            <motion.div
+              key="empty"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="flex flex-1 flex-col items-center justify-center gap-2 py-12 text-center"
+            >
+              {failed.length > 0 ? (
+                <>
+                  <CloudOff size={24} className="text-ink-3/55" strokeWidth={1.6} />
+                  <p className="text-[12.5px] font-medium text-ink-2">所有音源都没有返回结果</p>
+                  <p className="max-w-[320px] text-[10.5px] leading-relaxed text-ink-3">
+                    {failed.map((s) => s.sourceName).join("、")} 不可用，可以稍后重试或换关键词
+                  </p>
+                </>
+              ) : (
+                <>
+                  <Music4 size={24} className="text-ink-3/55" strokeWidth={1.6} />
+                  <p className="text-[12.5px] font-medium text-ink-2">没有找到「{resp?.query}」</p>
+                  <p className="text-[10.5px] text-ink-3">试试只输歌名，或换个拼写</p>
+                </>
+              )}
+            </motion.div>
+          )}
+
+          {phase === "done" && results.length > 0 && (
+            <motion.div
+              key="list"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              // 列表必须自己形成滚动上下文：外层给了固定高度，
+              // 但 Command 是 flex 子项，内容多时会撑破而不是滚动。
+              className="flex h-full min-h-0 flex-col overflow-hidden"
+            >
+              <Command
+                selected={selected}
+                count={results.length}
+                onSelect={setSelected}
+                onConfirm={(i) => void pick(results[i])}
+                // 行保持自然高度不拉伸；容器撑满并自己滚动。
+                className="h-full min-h-0 flex-1 overflow-y-auto pr-0.5"
+              >
+                {results.map((r, i) => (
+                  <ResultRow
+                    key={`${r.sourceId}:${r.trackId}`}
+                    result={r}
+                    index={i}
+                    selected={selected === i}
+                    busy={busyId === `${r.sourceId}:${r.trackId}`}
+                    onHover={() => setSelected(i)}
+                    onRun={() => void pick(r)}
+                  />
+                ))}
+              </Command>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- 单条结果
+
+function ResultRow({
+  result,
+  index,
+  selected,
+  busy,
+  onHover,
+  onRun,
+}: {
+  result: SearchResult;
+  index: number;
+  selected: boolean;
+  busy: boolean;
+  onHover(): void;
+  onRun(): void;
+}) {
+  // 远程封面：后端代取（带 Referer，避免 CDN 403）→ 已经是 data: URL。
+  // 拿不到就用底色 + 音符图标兜底，不留白。
+  const cover = useRemoteCover(result.coverUrl || undefined, "https://music.163.com/");
+  const noAudio = result.effectiveQuality === null;
+
+  return (
+    <CommandItem
+      index={index}
+      selected={selected}
+      onHover={onHover}
+      onRun={onRun}
+      disabled={busy}
+      // 拿不到音频的行整行压暗：一眼就能跳过，不必点进去才知道
+      className={noAudio ? "opacity-60" : undefined}
+    >
+      {/* 封面缩略图 */}
+      <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[9px] bg-[linear-gradient(150deg,var(--accent-soft),rgba(255,255,255,0.7))]">
+        {cover.url ? (
+          <img src={cover.url} alt="" className="h-full w-full object-cover" draggable={false} />
+        ) : (
+          <Music4 size={14} className="text-accent-deep/70" strokeWidth={1.8} />
+        )}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <p className="truncate text-[12px] font-semibold text-ink">{result.title}</p>
+          {result.downgraded && (
+            <Badge tone="warn" title={`缺少${QUALITY_LABEL[result.requestedQuality]}，将下载${QUALITY_LABEL[result.effectiveQuality!]}`}>
+              降级
+            </Badge>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <p className="truncate text-[10.5px] font-medium text-ink-2">
+            {result.artist || "未知艺术家"}
+            {result.album ? ` · ${result.album}` : ""}
+          </p>
+          <span className="shrink-0 text-[10px] tabular-nums text-ink-3">
+            {result.durationSecs > 0 ? formatTime(result.durationSecs * 1000) : "--:--"}
+          </span>
+        </div>
+        {/* 拿不到音频时，原因直接写在行里 —— 之前要点击弹 toast 才发现，
+            而那个 toast 还被弹窗挡着 */}
+        {noAudio && (
+          <p className="mt-[1px] truncate text-[9.5px] font-medium text-[#B71F35]">
+            {unavailableReason(result)}
+          </p>
+        )}
+      </div>
+
+      {/* 音质标签 */}
+      <div className="flex shrink-0 items-center gap-1">
+        {noAudio ? (
+          <Badge tone="danger" title={unavailableReason(result)}>
+            不可下载
+          </Badge>
+        ) : (
+          result.availableQualities.slice(0, 3).map((q) => (
+            <Badge
+              key={q}
+              tone={q === result.effectiveQuality ? "accent" : "default"}
+              title={result.qualitiesProbed ? "实测可用" : "未探测，以实际下载为准"}
+            >
+              {QUALITY_LABEL[q]}
+            </Badge>
+          ))
+        )}
+        {!result.qualitiesProbed && !noAudio && (
+          <Badge tone="muted" title="这条还没探测音质">
+            推断
+          </Badge>
+        )}
+      </div>
+
+      <Badge tone="default" className="shrink-0">
+        {result.sourceName}
+      </Badge>
+
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] text-ink-3">
+        {busy ? (
+          <Loader2 size={13} className="animate-spin" />
+        ) : selected && !noAudio ? (
+          <Download size={13} className="text-accent-deep" />
+        ) : null}
+      </span>
+    </CommandItem>
+  );
+}
+
+/**
+ * 推断「为什么下不了」。
+ *
+ * 后端目前只给「音质列表为空」这一个信号，没有细分原因，
+ * 所以这里按平台给最常见的解释。措辞要让人知道**可以怎么办**，
+ * 而不是只报一句「失败」。
+ */
+function unavailableReason(r: SearchResult): string {
+  if (r.sourceId === "qqmusic") return "QQ 音乐需登录后才能获取音频（设置 → 音源账号）";
+  if (r.sourceId === "kugou")
+    return "酷狗该曲目需付费/VIP（未登录只能下免费曲目，登录后见设置 → 音源账号）";
+  if (r.sourceId === "netease") return "网易云该曲目需要会员或已下架";
+  return "该音源没有提供可下载的音频";
+}
+
+// ---------------------------------------------------------------- 源状态
+
+const STATE_META: Record<SourceState, { icon: React.ReactNode; tone: "success" | "muted" | "danger" | "warn"; text: string }> = {
+  ok: { icon: <CheckCircle2 size={10} />, tone: "success", text: "正常" },
+  empty: { icon: <CheckCircle2 size={10} />, tone: "muted", text: "无结果" },
+  timeout: { icon: <TimerOff size={10} />, tone: "warn", text: "超时" },
+  error: { icon: <AlertCircle size={10} />, tone: "danger", text: "不可用" },
+};
+
+function SourceStrip({ sources, elapsedMs }: { sources: SourceStatus[]; elapsedMs: number }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {sources.map((s) => {
+        const m = STATE_META[s.state];
+        return (
+          <Badge
+            key={s.sourceId}
+            tone={m.tone}
+            title={`${s.message} · ${s.elapsedMs}ms`}
+            className="h-[19px] px-1.5 text-[9.5px]"
+          >
+            {m.icon}
+            {s.sourceName}
+            {s.state === "ok" ? ` · ${s.count}` : ` · ${m.text}`}
+          </Badge>
+        );
+      })}
+      <span className="ml-auto text-[9.5px] tabular-nums text-ink-3">{elapsedMs}ms</span>
+    </div>
+  );
+}
+
+/**
+ * 前端本地重算「实得音质」。
+ *
+ * 后端已经算过一次，但如果用户搜完后改了音质偏好，不该再搜一遍
+ * （那是几十次网络请求）。这里用与 Rust `apply_chain` **完全相同**的语义重算：
+ * 链里第一个出现在可用列表的档位 = 实得音质；请求档位不在列表里 = 降级。
+ */
+function recalc(results: SearchResult[], preferred: Quality): SearchResult[] {
+  const order: Quality[] = ["master", "lossless", "high", "standard", "low"];
+  const start = order.indexOf(preferred);
+  const chain = order.slice(start < 0 ? 0 : start);
+  return results.map((r) => {
+    const effective = chain.find((q) => r.availableQualities.includes(q)) ?? null;
+    return {
+      ...r,
+      requestedQuality: preferred,
+      effectiveQuality: effective,
+      downgraded: effective !== null && !r.availableQualities.includes(preferred),
+    };
+  });
+}

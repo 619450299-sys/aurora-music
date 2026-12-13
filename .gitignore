@@ -1,0 +1,31 @@
+# 依赖 / 构建产物
+node_modules/
+dist/
+preview-dist/
+src-tauri/target/
+src-tauri/gen/
+
+# 本地打包产物（12M exe，走 GitHub Releases 不发源码库）
+release/
+*.exe
+*.msi
+
+# 本地备份 / 临时
+.backup/
+*.log
+.DS_Store
+Thumbs.db
+
+# 视频素材（33M，需要时单独放 Releases 或 LFS）
+video/aurora-60s.mp4
+video/frames/
+
+# 生成素材草稿
+generated-images/
+
+# 工作区记忆与截图（本地私有）
+.workbuddy/
+
+# 运行时凭证兜底（正常不会落到仓库里，双保险）
+*.env
+.env.*

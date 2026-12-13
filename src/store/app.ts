@@ -1,0 +1,245 @@
+import { listen } from "@tauri-apps/api/event";
+import { create } from "zustand";
+import { api } from "@/lib/api";
+import { applyAccent } from "@/lib/theme";
+import { LIBRARY_ID, type Playlist, type Snapshot, type Song } from "@/lib/types";
+import { usePlayer } from "./player";
+import { useSettings } from "./settings";
+import { toast } from "./toast";
+
+interface AppState {
+  songs: Song[];
+  playlists: Playlist[];
+  currentId: string;
+  dataDir: string;
+  ready: boolean;
+  busy: string | null;
+
+  init(): Promise<void>;
+  applySnapshot(s: Snapshot): void;
+  songsOf(dirId: string): Song[];
+  dirName(dirId?: string): string;
+  goTo(dirId: string): Promise<void>;
+  importFiles(paths: string[]): Promise<number>;
+  importFolder(folder: string): Promise<number>;
+  createPlaylist(name: string): Promise<void>;
+  renamePlaylist(id: string, name: string): Promise<void>;
+  deletePlaylist(id: string): Promise<void>;
+  removeSongs(ids: string[]): Promise<void>;
+  removeFromPlaylist(playlistId: string, songId: string): Promise<void>;
+  addToPlaylist(playlistId: string, songIds: string[]): Promise<void>;
+  attachLyric(songId: string, path: string): Promise<void>;
+  /** 待处理的体检问题总数。0 = 侧边栏不显示红点。 */
+  healthIssues: number;
+  /** 启动后静默扫一次体检（不弹窗、不阻塞、失败静默） */
+  refreshHealthPing(): Promise<void>;
+}
+
+export const useApp = create<AppState>((set, get) => ({
+  songs: [],
+  playlists: [],
+  currentId: LIBRARY_ID,
+  dataDir: "",
+  ready: false,
+  busy: null,
+  healthIssues: 0,
+
+  async init() {
+    try {
+      const snap = await api.snapshot();
+      get().applySnapshot(snap);
+      useSettings.getState().hydrate(snap.settings);
+      usePlayer.getState().hydrate(snap.settings);
+      applyAccent(String(snap.settings.accent ?? "aurora"));
+      set({ ready: true });
+
+      // 下载完成 / 下载入库后，后端会广播 library-changed。
+      // 主动拉一次快照：用户在下载面板点了「下载并导入」，
+      // 右侧列表要立刻出现新歌，而不是等下次重启。
+      void listen("library-changed", () => {
+        void api
+          .snapshot()
+          .then((snap) => useApp.getState().applySnapshot(snap))
+          .catch((e) => console.warn("刷新音乐库失败:", e));
+      });
+
+      // 启动后静默跑一次体检，有问题的维度会在侧边栏「体检」上亮红点。
+      // 放在 prepare 之前、且不 await —— 它慢（大曲库要读全部文件标签），
+      // 绝不能阻塞首屏。失败也不影响任何主流程。
+      void get().refreshHealthPing();
+
+      const lastId = String(snap.settings.lastSongId ?? "");
+      if (lastId) await usePlayer.getState().prepare(lastId);
+
+      // 后台增量扫描：清理缺失文件、补入新歌、补齐时长
+      void (async () => {
+        set({ busy: "正在同步音乐文件夹…" });
+        try {
+          const rescan = await api.rescanFolders();
+          if (rescan) get().applySnapshot(rescan.snapshot);
+          const probed = await api.probeDurations();
+          get().applySnapshot(probed);
+        } catch {
+          /* 静默：扫描失败不影响播放 */
+        } finally {
+          set({ busy: null });
+        }
+      })();
+    } catch (e) {
+      set({ ready: true });
+      toast.error(`初始化失败：${e}`);
+    }
+  },
+
+  applySnapshot(snap) {
+    const player = usePlayer.getState();
+    const currentSongId = player.current()?.id;
+    set({
+      songs: snap.songs,
+      playlists: snap.playlists,
+      currentId: snap.currentId,
+      dataDir: snap.dataDir,
+    });
+    player.setQueue(get().songsOf(snap.currentId), snap.currentId, currentSongId);
+  },
+
+  async refreshHealthPing() {
+    // 🔴 静默：失败只记控制台，不弹 toast。
+    //    体检是"额外提示"，不该在启动时因为一个扫描失败就打扰用户。
+    //    用 setTimeout 让出一帧，避免和首屏渲染抢时间。
+    try {
+      const res = await api.healthScan();
+      // 只统计"真正需要处理"的维度。
+      // `quality`（低码率/假无损）只提示不改文件，也算需要处理；
+      // 但 `naming` 这类用户可能故意保留的，先一并计入 —— 红点只是入口提示，
+      // 点进去能看到具体是什么。
+      const total = res.dims.reduce((n, d) => n + d.count, 0);
+      set({ healthIssues: total });
+      if (total > 0) {
+        console.log(`[health] 启动体检发现 ${total} 个待处理项`);
+      }
+    } catch (e) {
+      console.warn("[health] 启动体检失败（已忽略）", e);
+    }
+  },
+
+  songsOf(dirId) {
+    const { songs, playlists } = get();
+    if (!dirId || dirId === LIBRARY_ID) return songs;
+    const pl = playlists.find((p) => p.id === dirId);
+    if (!pl) return [];
+    const map = new Map(songs.map((s) => [s.id, s]));
+    return pl.songIds.map((id) => map.get(id)).filter((s): s is Song => Boolean(s));
+  },
+
+  dirName(dirId) {
+    const id = dirId ?? get().currentId;
+    if (!id || id === LIBRARY_ID) return "全部音乐";
+    return get().playlists.find((p) => p.id === id)?.name ?? "全部音乐";
+  },
+
+  async goTo(dirId) {
+    const snap = await api.setCurrent(dirId);
+    get().applySnapshot(snap);
+  },
+
+  async importFiles(paths) {
+    if (!paths.length) return 0;
+    set({ busy: `正在导入 ${paths.length} 个文件…` });
+    try {
+      const out = await api.importFiles(paths);
+      get().applySnapshot(out.snapshot);
+      if (out.added > 0) {
+        toast.success(`已导入 ${out.added} 首歌曲`);
+      } else if (out.skipped > 0) {
+        toast.info("这些文件已在音乐库中，或不是受支持的音频格式");
+      }
+      return out.added;
+    } catch (e) {
+      toast.error(`导入失败：${e}`);
+      return 0;
+    } finally {
+      set({ busy: null });
+    }
+  },
+
+  async importFolder(folder) {
+    set({ busy: "正在扫描文件夹…" });
+    try {
+      const out = await api.importFolder(folder);
+      get().applySnapshot(out.snapshot);
+      toast[out.added > 0 ? "success" : "info"](
+        out.added > 0 ? `从文件夹导入 ${out.added} 首歌曲` : "文件夹里没有新的音频文件"
+      );
+      // 加密格式单独提示：它们是被**有意跳过**的，不是"文件坏了"。
+      // 不提示的话，用户看到 100 个文件只导进来 60 首会以为是 bug。
+      if (out.locked > 0) {
+        toast.info(
+          `另有 ${out.locked} 个文件是平台加密格式（.ncm / .kgm / .qmc 等），` +
+            `只有官方客户端能解开，已跳过。想要这些歌可用「网络导入」搜索下载。`
+        );
+      }
+      return out.added;
+    } catch (e) {
+      toast.error(`导入失败：${e}`);
+      return 0;
+    } finally {
+      set({ busy: null });
+    }
+  },
+
+  async createPlaylist(name) {
+    const snap = await api.createPlaylist(name);
+    get().applySnapshot(snap);
+    toast.success(`已创建歌单「${name || "新歌单"}」`);
+  },
+
+  async renamePlaylist(id, name) {
+    const snap = await api.renamePlaylist(id, name);
+    get().applySnapshot(snap);
+  },
+
+  async deletePlaylist(id) {
+    const snap = await api.deletePlaylist(id);
+    get().applySnapshot(snap);
+    toast.info("歌单已删除");
+  },
+
+  async removeSongs(ids) {
+    const player = usePlayer.getState();
+    const currentRemoved = player.current() ? ids.includes(player.current()!.id) : false;
+    const snap = await api.removeSongs(ids);
+    get().applySnapshot(snap);
+    if (currentRemoved) usePlayer.getState().stop();
+    toast.info(`已从音乐库移除 ${ids.length} 首`);
+  },
+
+  async removeFromPlaylist(playlistId, songId) {
+    const snap = await api.removeFromPlaylist(playlistId, songId);
+    get().applySnapshot(snap);
+  },
+
+  async addToPlaylist(playlistId, songIds) {
+    const snap = await api.addToPlaylist(playlistId, songIds);
+    get().applySnapshot(snap);
+    toast.success(`已添加 ${songIds.length} 首到歌单`);
+  },
+
+  async attachLyric(songId, path) {
+    // 🔴 只调**一次**后端。
+    //    原来这里先 `api.attachLyric`，接着又调
+    //    `player.attachLyrics`（内部**再调一次** api.attachLyric），
+    //    后端被写两遍、save_library 两次，白白多一次磁盘同步。
+    //
+    //    顺序也要注意：先让 player 读新歌词、再 applySnapshot。
+    //    反过来的话 `applySnapshot` 里的 `setQueue` 会换掉 queue 里的
+    //    歌曲对象，`player.attachLyrics` 里拿到的 `current()` 就是新对象，
+    //    虽然 id 相同，但极易在后续维护中被改出「lrcPath 用回旧值」的 bug。
+    const snap = await api.attachLyric(songId, path);
+    // 先刷新歌词（用我们手上的 path，不依赖 store 里的旧值）
+    await usePlayer.getState().reloadLyricsFor(songId, path);
+    // 再同步列表快照
+    get().applySnapshot(snap);
+    toast.success("歌词已关联");
+  },
+}));

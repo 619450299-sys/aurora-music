@@ -1,0 +1,467 @@
+// 与 Rust 端 serde(camelCase) 一一对应的数据结构
+
+export interface Song {
+  id: string;
+  filepath: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number; // 毫秒
+  lrcPath: string;
+  addedAt: number;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  songIds: string[];
+}
+
+export interface Snapshot {
+  songs: Song[];
+  playlists: Playlist[];
+  currentId: string;
+  settings: Record<string, unknown>;
+  dataDir: string;
+}
+
+export interface ImportOutcome {
+  added: number;
+  skipped: number;
+  /** 因「平台加密格式」被跳过的数量（.ncm / .kgm / .qmc* 等）。
+   *  与 skipped 分开：加密不是损坏，要单独提示用户。 */
+  locked: number;
+  snapshot: Snapshot;
+}
+
+export interface LyricLine {
+  timeMs: number;
+  text: string;
+  /**
+   * 逐字开始时间（毫秒），**相对本行行首**，下标与 `text` 的字符一一对应。
+   *
+   * 只有增强 LRC（`[00:18.24]<18.24>地<18.48>铁`）才有；
+   * 普通 LRC / SRT 为空数组，界面按「行时长 ÷ 字数」平分估算。
+   */
+  wordTimes?: number[];
+}
+
+/**
+ * 整首歌的能量包络（后端离线分析）。
+ * `rms[i]` 是第 `i*stepMs` 毫秒起的 RMS 能量（0..1）。
+ */
+export interface EnergyEnvelope {
+  rms: number[];
+  durationMs: number;
+  stepMs: number;
+}
+
+export interface ParsedLyrics {
+  lines: LyricLine[];
+  title: string;
+  artist: string;
+  album: string;
+  offsetMs: number;
+}
+
+/** 音质档位（与 Rust `Quality` 的 serde snake_case 一一对应） */
+export type Quality = "master" | "lossless" | "high" | "standard" | "low";
+
+export const QUALITY_LABEL: Record<Quality, string> = {
+  master: "超清母带",
+  lossless: "无损",
+  high: "高品质 320k",
+  standard: "标准 128k",
+  low: "低码率",
+};
+
+/** 候选音频流（adapter 产物，前端只读） */
+export interface AudioStream {
+  url: string;
+  quality: Quality;
+  ext: string;
+  referer: string;
+}
+
+export interface RemoteSong {
+  platform: string;
+  platformName: string;
+  songId: string;
+  name: string;
+  artist: string;
+  album: string;
+  duration: number;
+  streams: AudioStream[];
+  lyricText: string;
+  coverUrl: string;
+  downloadable: boolean;
+  note: string;
+  requestedQuality: Quality | null;
+  availableQuality: Quality | null;
+  sourceRef: string;
+}
+
+// ---- 下载队列 ----
+
+export type TaskState =
+  | "queued"
+  | "preprocess"
+  | "downloading"
+  | "postprocess"
+  | "retrying"
+  | "paused"
+  | "cancelled"
+  | "failed"
+  | "completed"
+  | "skipped";
+
+export interface QualityAttempt {
+  requested: Quality;
+  result: string;
+  ok: boolean;
+}
+
+export interface DownloadTask {
+  id: string;
+  song: RemoteSong;
+  state: TaskState;
+  progress: number;
+  downloaded: number;
+  total: number;
+  speed: number;
+  attempt: number;
+  maxAttempts: number;
+  requestedQuality: Quality;
+  /** 降级链的答案：最终实际拿到的音质 */
+  actualQuality: Quality | null;
+  qualityTrail: QualityAttempt[];
+  message: string;
+  error: string | null;
+  audioPath: string;
+  lrcPath: string;
+  coverEmbedded: boolean;
+  resumed: boolean;
+  createdAt: number;
+  updatedAt: number;
+  size: number;
+}
+
+export interface QueueStats {
+  total: number;
+  active: number;
+  queued: number;
+  completed: number;
+  failed: number;
+  paused: number;
+  bytesDone: number;
+}
+
+export interface DownloadSettings {
+  concurrency: number;
+  maxAttempts: number;
+  preferredQuality: Quality;
+  fallbackChain: Quality[];
+  embedCover: boolean;
+  saveLyrics: boolean;
+  retryBaseMs: number;
+  speedLimitKbps: number;
+  /** 下载保存目录；空串 = 用默认（AppData/cache/songs） */
+  saveDir: string;
+}
+
+export interface PlatformCapability {
+  key: string;
+  name: string;
+  audio: boolean;
+  lyrics: boolean;
+  needsLogin: boolean;
+  note: string;
+}
+
+// ---- 关键词搜索 ----
+
+export interface SearchResult {
+  sourceId: string;
+  sourceName: string;
+  trackId: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSecs: number;
+  coverUrl: string;
+  availableQualities: Quality[];
+  /** true = 实际探测所得；false = 未探测（还没轮到这个结果） */
+  qualitiesProbed: boolean;
+  requestedQuality: Quality;
+  /** 按降级链实际会拿到的音质；null = 拿不到音频 */
+  effectiveQuality: Quality | null;
+  downgraded: boolean;
+}
+
+/** 嗅探规则：前端可编辑，但实际请求由后端执行（CORS / Referer / Cookie 限制） */
+export interface SnifferRulesInfo {
+  /** 当前生效规则（默认 + 用户覆盖合并后） */
+  effective: Record<string, unknown>;
+  /** 用户覆盖原文（空串 = 未覆盖） */
+  userText: string;
+  /** 内置默认规则 */
+  default: Record<string, unknown>;
+  /** 用户覆盖是否通过校验 */
+  valid: boolean;
+}
+
+export type SourceState = "ok" | "empty" | "timeout" | "error";
+
+export interface SourceStatus {
+  sourceId: string;
+  sourceName: string;
+  state: SourceState;
+  message: string;
+  count: number;
+  elapsedMs: number;
+}
+
+export interface SearchResponse {
+  query: string;
+  results: SearchResult[];
+  sources: SourceStatus[];
+  elapsedMs: number;
+}
+
+// ---- 音源账号 ----
+
+export interface CredentialField {
+  key: string;
+  label: string;
+  placeholder: string;
+  /** true = 密码框（不回显） */
+  secret: boolean;
+}
+
+/** 一条手动获取凭据的步骤（由后端下发，前端不硬编码） */
+export interface CredentialStep {
+  text: string;
+  /** 需要照抄的键名，如 MUSIC_U；空 = 普通步骤 */
+  key: string;
+}
+
+/** 凭据状态（脱敏，前端不接触凭据原文） */
+export interface CredentialStatus {
+  platform: string;
+  loggedIn: boolean;
+  summary: string;
+  requiredFields: CredentialField[];
+  unlockHint: string;
+  /** 手动获取步骤 */
+  steps: CredentialStep[];
+  /** 平台登录页（系统浏览器打开） */
+  loginUrl: string;
+  /** 补充提醒 */
+  note: string;
+  /** 系统凭据管理器不可用时的说明 */
+  vaultError: string;
+}
+
+/** 内嵌封面：前端只认 data: URL，二进制不出后端 */
+export interface CoverArt {
+  mime: string;
+  dataBase64: string;
+}
+
+export interface TrackMeta {
+  format: string;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  albumArtist: string | null;
+  genre: string | null;
+  year: number | null;
+  trackNo: number | null;
+  durationMs: number | null;
+  bitrate: number | null;
+  sampleRate: number | null;
+  bitsPerSample: number | null;
+  channels: number | null;
+  cover: CoverArt | null;
+}
+
+export interface LyricBroadcast {
+  active: boolean;
+  playing: boolean;
+  lines: { timeMs: number; text: string }[];
+  index: number;
+  position: number;
+  title: string;
+  artist: string;
+  accent: string;
+  scheme: "aurora" | "gold" | "ice";
+  fontSize: number;
+  opacity: number;
+  align: "center" | "left";
+}
+
+export const LIBRARY_ID = "__library__";
+
+// ---- 删除本地文件 ----
+
+export interface DeleteItemResult {
+  id: string;
+  path: string;
+  ok: boolean;
+  /** 结果说明（成功/失败/文件本就不存在） */
+  reason: string;
+  /** 软提示：不影响删除，只提示「这条有点异常」 */
+  warnings: string[];
+}
+
+export interface DeleteReport {
+  trashed: number;
+  /** 文件本就不存在、顺手清了索引 */
+  missing: number;
+  /** 被拦住的数量（这些只从音乐库移出，文件保留） */
+  skipped: number;
+  items: DeleteItemResult[];
+}
+
+// ---- 歌词 / 封面抓取 ----
+
+export interface EnrichWant {
+  lyric: boolean;
+  cover: boolean;
+}
+
+export interface EnrichScanRequest {
+  ids: string[];
+  want: EnrichWant;
+  overwrite: boolean;
+}
+
+export interface EnrichScanItem {
+  id: string;
+  path: string;
+  title: string;
+  artist: string;
+  hasLyric: boolean;
+  hasCover: boolean;
+  hasArtist: boolean;
+}
+
+export interface EnrichScanResult {
+  items: EnrichScanItem[];
+  clean: number;
+  total: number;
+}
+
+export type EnrichConfidence = "high" | "mid" | "low" | "none";
+
+export interface EnrichMatch {
+  id: string;
+  title: string;
+  artist: string;
+  source: string;
+  sourceId: string;
+  trackId: string;
+  foundTitle: string;
+  foundArtist: string;
+  durationDeltaMs: number;
+  foundDurationSecs: number;
+  score: number;
+  confidence: EnrichConfidence;
+  hasLyric: boolean;
+  hasCover: boolean;
+  willWriteLyric: boolean;
+  willWriteCover: boolean;
+  note: string;
+}
+
+export interface EnrichApplyItem {
+  id: string;
+  sourceId: string;
+  trackId: string;
+  wantLyric: boolean;
+  wantCover: boolean;
+}
+
+export interface EnrichApplyItemResult {
+  id: string;
+  ok: boolean;
+  wroteLyric: boolean;
+  wroteCover: boolean;
+  lyricPath: string;
+  message: string;
+}
+
+export interface EnrichApplyReport {
+  ok: number;
+  failed: number;
+  items: EnrichApplyItemResult[];
+}
+
+export interface EnrichRunReport {
+  applied: EnrichApplyReport;
+  matches: EnrichMatch[];
+}
+
+// ---- 曲库体检 ----
+
+export type HealthDimKey =
+  | "missing"
+  | "duplicate"
+  | "tags"
+  | "quality"
+  | "media"
+  | "naming";
+
+export interface HealthIssue {
+  id: string;
+  title: string;
+  artist: string;
+  path: string;
+  detail: string;
+  /** `remove` = 建议移除索引 / `enrich` = 建议补全 / `none` = 只提示 */
+  action: "remove" | "enrich" | "none";
+  /** 文件大小（字节），取不到为 0 */
+  size: number;
+  /** 时长（毫秒） */
+  duration: number;
+}
+
+export interface HealthDimension {
+  key: HealthDimKey;
+  label: string;
+  count: number;
+  items: HealthIssue[];
+}
+
+export interface HealthOverview {
+  total: number;
+  dims: HealthDimension[];
+}
+
+// ---- 批量改名 ----
+
+export type RenameTemplate = "artistTitle" | "trackTitle";
+
+export interface RenamePlanItem {
+  id: string;
+  oldName: string;
+  newName: string;
+  oldPath: string;
+  newPath: string;
+  /** `ok` 可执行 / `unchanged` 已规范 / `conflict` 目标已存在
+   *  / `missing` 源不存在 / `invalid` 算不出新名 */
+  status: "ok" | "unchanged" | "conflict" | "missing" | "invalid";
+  message: string;
+}
+
+export interface RenameOutcome {
+  renamed: number;
+  skipped: number;
+  failed: [string, string][];
+}
+
+/** 改名返回：结果 + 改名后的完整快照（前端靠它刷新列表） */
+export interface RenameApplyResult {
+  outcome: RenameOutcome;
+  snapshot: Snapshot;
+}

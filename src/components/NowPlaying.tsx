@@ -1,0 +1,466 @@
+import {
+  ArrowRight,
+  ListMusic,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  Subtitles,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { motion } from "framer-motion";
+import { useEffect, useState } from "react";
+import { AlbumArt } from "./AlbumArt";
+import { BitPerfectPill } from "./BitPerfectPill";
+import { ProgressBar } from "./ProgressBar";
+import { Button } from "./ui/Button";
+import { EFFECT_MAP } from "@/lib/audio";
+import { PLAY_MODE_META, usePlayer } from "@/store/player";
+import { useApp } from "@/store/app";
+import { api } from "@/lib/api";
+import { native } from "@/lib/native";
+import type { Song, TrackMeta } from "@/lib/types";
+import { toast } from "@/store/toast";
+import { cn, hashHue } from "@/lib/utils";
+import { useLocalCover } from "@/lib/cover";
+
+const MODE_ICON = {
+  sequence: ListMusic,
+  repeat_all: Repeat,
+  repeat_one: Repeat1,
+  shuffle: Shuffle,
+} as const;
+
+interface Props {
+  /** 传回触发按钮本身，弹窗以它为锚点「长出来 / 缩回去」 */
+  onOpenDownload(anchor?: HTMLElement): void;
+  onOpenSettings(): void;
+}
+
+export function NowPlaying({ onOpenDownload, onOpenSettings }: Props) {
+  const song = usePlayer((s) => s.current());
+  const queue = usePlayer((s) => s.queue);
+  const index = usePlayer((s) => s.index);
+  const playing = usePlayer((s) => s.playing);
+  const mode = usePlayer((s) => s.mode);
+  const effect = usePlayer((s) => s.effect);
+  const volume = usePlayer((s) => s.volume);
+  const muted = usePlayer((s) => s.muted);
+  const lyricsCount = usePlayer((s) => s.lyrics.length);
+  const audioError = usePlayer((s) => s.audioError);
+
+  const toggle = usePlayer((s) => s.toggle);
+  const next = usePlayer((s) => s.next);
+  const prev = usePlayer((s) => s.prev);
+  const cycleMode = usePlayer((s) => s.cycleMode);
+  const setVolume = usePlayer((s) => s.setVolume);
+  const toggleMute = usePlayer((s) => s.toggleMute);
+
+  const ModeIcon = MODE_ICON[mode];
+  const effectName = EFFECT_MAP[effect]?.name ?? "标准";
+  const songCount = useApp((s) => s.songs.length);
+  const nextSong = index >= 0 && index + 1 < queue.length ? queue[index + 1] : null;
+
+  const [showDeviceHint, setShowDeviceHint] = useState(false);
+  // 当前曲目的容器信息（格式 / 位深 / 采样率）。读不到就静默隐藏，不影响播放。
+  const [trackMeta, setTrackMeta] = useState<TrackMeta | null>(null);
+
+  useEffect(() => {
+    const path = song?.filepath;
+    if (!path) {
+      setTrackMeta(null);
+      return;
+    }
+    let alive = true;
+    api
+      .trackMeta(path)
+      .then((meta) => {
+        if (alive) setTrackMeta(meta);
+      })
+      .catch((e) => {
+        // 标签读不出来很常见（裸 WAV / 特殊容器），只记日志不打扰用户
+        console.warn("[meta] 读取音轨信息失败:", e);
+        if (alive) setTrackMeta(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [song?.filepath]);
+
+  useEffect(() => {
+    if (audioError) toast.error(audioError);
+  }, [audioError]);
+
+  // 播放中位置长时间不动 → 才认为可能有问题，给一个排查入口。
+  //
+  // 🔴 2026-12-11 修正误报：之前用 store 里的 `position` 判定，而它只在
+  // 变化 >60ms 时才写入（player.ts 的节流），且 effect 依赖 [playing, song?.id]，
+  // 切歌瞬间会重建。结果正常播放时也可能因为一次没轮到判定就误报。
+  //
+  // 现在改成：直接读引擎上报的实时位置（native 的 lastKnownPosition），
+  // 并把"连续不动"的窗口拉长到 8 秒、要求至少 3 次采样都没动静才置位。
+  // 一旦位置真的在走，立即清掉。
+  useEffect(() => {
+    if (!playing) {
+      setShowDeviceHint(false);
+      return;
+    }
+    let lastPos = native.getKnownPosition();
+    let lastMove = performance.now();
+    let stillTicks = 0;
+    const timer = window.setInterval(() => {
+      const st = usePlayer.getState();
+      if (!st.playing) {
+        setShowDeviceHint(false);
+        return;
+      }
+      // 静音 / 音量极低是用户主动的选择，此时"听不到"很正常，
+      // 不能借此弹"听不到声音"提示（那样很滑稽）。
+      if (st.muted || st.volume < 5) {
+        stillTicks = 0;
+        lastMove = performance.now();
+        setShowDeviceHint(false);
+        return;
+      }
+      const pos = native.getKnownPosition();
+      if (pos > lastPos + 200) {
+        // 位置真的在走（200ms 足够区分"在播"和"卡住"）
+        lastPos = pos;
+        lastMove = performance.now();
+        stillTicks = 0;
+        setShowDeviceHint(false);
+      } else if (performance.now() - lastMove > 8000) {
+        stillTicks += 1;
+        // 连续 3 次（约 2.4 秒）都不动才确信卡住
+        if (stillTicks >= 3) setShowDeviceHint(true);
+      }
+    }, 800);
+    return () => window.clearInterval(timer);
+  }, [playing, song?.id]);
+
+  return (
+    <section className="relative overflow-hidden rounded-panel glass px-7 py-6">
+      {/* 内部洗色 */}
+      <div
+        className="pointer-events-none absolute inset-0 opacity-70"
+        style={{
+          background:
+            "radial-gradient(70% 120% at 12% 0%, rgba(255,255,255,0.85), transparent 58%)," +
+            "radial-gradient(60% 100% at 92% 8%, var(--accent-soft), transparent 60%)",
+        }}
+      />
+
+      {/* 封面弥散光：挂在整个卡片上（不是封面元素上），
+          这样它才能铺到卡片四边，而不是只在封面周围一小圈。
+          由 section 的 overflow-hidden 兜底裁切，不会翻出边框。 */}
+      <AlbumArtGlow song={song} playing={playing} />
+
+      <div className="relative flex items-stretch gap-6">
+        <AlbumArt song={song} playing={playing} className="relative z-10 h-[188px] w-[188px]" />
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="pill" data-active={playing ? "true" : "false"}>
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  playing ? "bg-white animate-breathe" : "bg-[var(--ink-3)]"
+                )}
+              />
+              {playing ? "正在播放" : song ? "已暂停" : "待播放"}
+            </span>
+            {/* 播放模式**只在控制条**里点（左起第一个图标，就在播放键旁边）。
+                这一行药丸全是只读状态，不混可点入口 —— 之前它一个按钮夹在
+                一堆静态标签里，既不好点也让人猜"其它几个能不能点"。 */}
+            <span className="pill" title={`播放模式：${PLAY_MODE_META[mode].label}`}>
+              <ModeIcon size={12} strokeWidth={2.2} />
+              {PLAY_MODE_META[mode].label}
+            </span>
+            {/* 音效同样只做展示，切换入口在「实时频谱」卡片底部 */}
+            <span className="pill" title="当前音效（在「实时频谱」卡片底部切换）">
+              <SlidersHorizontal size={12} strokeWidth={2.2} />
+              {effectName}
+            </span>
+            {lyricsCount > 0 && (
+              <span className="pill" title="已加载歌词行数">
+                <Subtitles size={12} strokeWidth={2.2} />
+                {lyricsCount} 行歌词
+              </span>
+            )}
+            {/* 输出质量：绿点=完美比特，红点=已重采样/共享。
+                详细原因与设备格式仍在设置 → 音频输出里 */}
+            <BitPerfectPill />
+            <span className="ml-auto hidden items-center gap-2 xl:flex">
+              <span className="text-[11.5px] font-medium text-ink-3">音乐库 · {songCount} 首</span>
+              <Button size="xs" variant="soft" onClick={(e) => onOpenDownload(e.currentTarget)}>
+                网络导入
+              </Button>
+            </span>
+          </div>
+
+          <div className="mt-2.5 min-w-0">
+            <h1 className="truncate text-[27px] font-semibold leading-[1.14] tracking-tightest text-ink">
+              {song?.title ?? "还没有选歌"}
+            </h1>
+            <p className="mt-1 truncate text-[13px] font-medium text-ink-2">
+              {song ? song.artist || "未知艺术家" : "导入本地音频，或粘贴一首歌的分享链接"}
+            </p>
+            {(song?.album || trackMeta) && (
+              <p className="mt-0.5 truncate text-[11px] font-medium text-ink-3">
+                {song?.album}
+                {/* 文件里读出的格式 / 位深一并显示：用户能确认标签真的读到了 */}
+                {trackMeta?.format ? ` · ${trackMeta.format.toUpperCase()}` : ""}
+                {trackMeta?.bitsPerSample && trackMeta?.sampleRate
+                  ? ` · ${trackMeta.bitsPerSample}bit/${(trackMeta.sampleRate / 1000).toFixed(1)}kHz`
+                  : ""}
+              </p>
+            )}
+            <div className="mt-1.5 flex items-center gap-2">
+              <p className="flex min-w-0 items-center gap-1 truncate text-[11px] font-medium text-ink-3">
+                <ArrowRight size={11} strokeWidth={2.4} className="shrink-0 opacity-70" />
+                <span className="truncate">
+                  下一首 · {nextSong?.title ?? (song ? "已是本列表最后一首" : "—")}
+                </span>
+              </p>
+              {showDeviceHint && (
+                <button
+                  onClick={onOpenSettings}
+                  className="shrink-0 rounded-[8px] bg-[rgba(240,67,92,0.12)] px-2 py-1 text-[10.5px] font-semibold text-[#B71F35]"
+                  title="打开设置查看排查建议"
+                >
+                  听不到声音？点这里
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-auto pt-3">
+            <ProgressBar />
+
+            <div className="mt-1.5 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <button
+                  className="icon-btn h-10 w-10 rounded-full glass-soft"
+                  onClick={cycleMode}
+                  title={`播放模式：${PLAY_MODE_META[mode].label} —— ${PLAY_MODE_META[mode].hint}`}
+                >
+                  <ModeIcon size={16} strokeWidth={2.1} />
+                </button>
+
+                <button
+                  className="icon-btn h-10 w-10 rounded-full glass-soft"
+                  onClick={() => prev()}
+                  title="上一首"
+                  disabled={!song}
+                >
+                  <SkipBack size={16} strokeWidth={2} fill="currentColor" />
+                </button>
+
+                <motion.button
+                  whileHover={{ scale: 1.04 }}
+                  whileTap={{ scale: 0.95 }}
+                  transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                  onClick={toggle}
+                  className={cn(
+                    "flex h-[54px] w-[54px] items-center justify-center rounded-full text-white",
+                    "shadow-[0_18px_34px_-16px_var(--accent-glow)]"
+                  )}
+                  style={{
+                    background: "linear-gradient(180deg, var(--accent) 0%, var(--accent-deep) 100%)",
+                  }}
+                  title={playing ? "暂停（空格）" : "播放（空格）"}
+                >
+                  {playing ? (
+                    <Pause size={21} strokeWidth={2.4} fill="currentColor" />
+                  ) : (
+                    <Play size={21} strokeWidth={2.4} fill="currentColor" className="ml-0.5" />
+                  )}
+                </motion.button>
+
+                <button
+                  className="icon-btn h-10 w-10 rounded-full glass-soft"
+                  onClick={() => next()}
+                  title="下一首"
+                  disabled={!song}
+                >
+                  <SkipForward size={16} strokeWidth={2} fill="currentColor" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button className="icon-btn h-8 w-8" onClick={toggleMute} title={muted ? "取消静音" : "静音"}>
+                  {muted || volume === 0 ? (
+                    <VolumeX size={15} strokeWidth={2.1} />
+                  ) : volume < 50 ? (
+                    <Volume1 size={15} strokeWidth={2.1} />
+                  ) : (
+                    <Volume2 size={15} strokeWidth={2.1} />
+                  )}
+                </button>
+                <input
+                  className="slider w-[86px]"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => setVolume(Number(e.target.value))}
+                  style={{
+                    ["--range-track" as string]: `linear-gradient(90deg, var(--accent) 0%, var(--accent) ${
+                      muted ? 0 : volume
+                    }%, rgba(120,126,180,0.22) ${muted ? 0 : volume}%)`,
+                  }}
+                  aria-label="音量"
+                />
+                <span className="w-7 text-right text-[11px] font-semibold tabular-nums text-ink-3">
+                  {muted ? 0 : volume}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 封面弥散光 —— 从封面向右自然衰减到卡片中段，**没有任何可见边界**。
+ *
+ * 迭代记录（都是用户实测反馈）：
+ *   ① 单层 blur 矩形      → 直线硬边
+ *   ② 三层同心椭圆        → 下边缘积成一坨重色
+ *   ③ 上移 + 降亮         → 铺不到底部
+ *   ④ 整卡染色            → 太狠
+ *   ⑤ 椭圆 + 水平遮罩截断 → 边界位置对了，但那条**竖直的截断线自己就是边界**
+ *   ⑥ ← 现在：**彻底删掉水平遮罩**。
+ *
+ * 🔴 ⑤ 失败的教训（别再走回头路）：
+ *    只要在卡片宽度某个百分比处加线性遮罩，就必然产生一条竖直边界。
+ *    把渐隐段拉得再长（8% → 31%），也只是把"硬边"变成"可见的渐隐带"，
+ *    知道往哪看就一定能看出来。
+ *
+ * 🔴 ⑥ 的做法：
+ *    唯一使用的遮罩是**椭圆径向遮罩**，它的边缘本身就是全透明的，
+ *    没有"边"这个概念 —— 光是在椭圆中心最亮、向外连续衰减到零。
+ *    范围靠**层尺寸**控制，不靠遮罩截断：
+ *    最外层只到卡片中部（宽 ~155%），衰减在到达之前就已经归零。
+ *
+ *    另外把最外层的 blur 提到 100px：模糊半径越大，
+ *    边缘的密度梯度越平缓，"消失得越无痕"。
+ */
+function AlbumArtGlow({ song, playing }: { song: Song | null; playing: boolean }) {
+  const cover = useLocalCover(song?.filepath);
+  const seed = song ? `${song.title}${song.artist}` : "aurora";
+  const hue = hashHue(seed, 44, 252);
+
+  /** 填充：有封面用封面本身（光色随之变化），否则用同色相渐变 */
+  const fill = (): React.CSSProperties =>
+    cover.url
+      ? {
+          backgroundImage: `url("${cover.url}")`,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+        }
+      : {
+          background: `radial-gradient(70% 70% at 34% 28%, hsl(${hue + 18} 96% 74%), transparent 75%),
+                       radial-gradient(64% 64% at 70% 74%, hsl(${hue + 46} 88% 64%), transparent 72%)`,
+        };
+
+  /**
+   * 椭圆遮罩：唯一的遮罩，边缘全透明。
+   *
+   * 停靠点从 0% 一路铺到 100%，衰减段占 62%，
+   * 曲线接近余弦衰减（先慢后快再慢），这是光源扩散的自然形态。
+   */
+  // 正圆（circle）而不是椭圆：椭圆在长短轴上的衰减速度不同，
+  // 靠近边角处会出现"形状感"。圆形衰减各向同性，看不出方向。
+  const softMask =
+    "radial-gradient(circle closest-side at 50% 50%, #000 0%, rgba(0,0,0,0.96) 12%, rgba(0,0,0,0.86) 26%, rgba(0,0,0,0.68) 40%, rgba(0,0,0,0.44) 55%, rgba(0,0,0,0.22) 70%, rgba(0,0,0,0.08) 84%, transparent 100%)";
+
+  const layer = (o: {
+    key: string;
+    w: string;
+    h: string;
+    x: string;
+    y: string;
+    blur: number;
+    opacity: number;
+    z: number;
+  }) => (
+    <div
+      key={o.key}
+      aria-hidden
+      className="pointer-events-none absolute"
+      style={{
+        width: o.w,
+        height: o.h,
+        left: o.x,
+        top: o.y,
+        // 用 translate 把圆心对准封面中心（不使用百分比定位，见下方 c 参数）
+        transform: "translate(-50%, -50%)",
+        opacity: o.opacity,
+        zIndex: o.z,
+        maskImage: softMask,
+        WebkitMaskImage: softMask,
+        filter: `blur(${o.blur}px) saturate(1.45) brightness(1.06)`,
+        ...fill(),
+      }}
+    />
+  );
+
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+      style={{
+        opacity: playing ? 1 : 0.76,
+        transition: "opacity 800ms cubic-bezier(0.22,1,0.36,1)",
+      }}
+    >
+      {[
+        // ① 外圈：宽度只到卡片中部附近，blur 放大到 100px。
+        //    因为椭圆边缘是全透明的，光在到这里之前就已经衰减到 0，
+        //    不需要任何水平裁切就能"自然消失"。
+        //    浓度 0.15 只负责铺底，不负责可见颜色。
+        layer({
+          key: "wide",
+          w: `${188 * 6.8}px`,
+          h: `${188 * 6.8}px`,
+          x: "122px",
+          y: "118px",
+          blur: 100,
+          opacity: 0.15,
+          z: 1,
+        }),
+        // ② 主体：真正看得见的那片颜色，比外圈小一圈
+        layer({
+          key: "mid",
+          w: `${188 * 4.2}px`,
+          h: `${188 * 4.2}px`,
+          x: "122px",
+          y: "118px",
+          blur: 60,
+          opacity: 0.22,
+          z: 2,
+        }),
+        // ③ 贴封面：最小，保证封面边缘过渡自然、不发白
+        layer({
+          key: "near",
+          w: `${188 * 2.8}px`,
+          h: `${188 * 2.8}px`,
+          x: "122px",
+          y: "118px",
+          blur: 26,
+          opacity: 0.3,
+          z: 3,
+        }),
+      ]}
+    </div>
+  );
+}

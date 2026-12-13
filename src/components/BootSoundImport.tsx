@@ -1,0 +1,207 @@
+/**
+ * 开场主题音 · 自定义音频导入区
+ * ---------------------------------------------------------------------------
+ * 放在「设置 → 外观 → 开场主题音」卡片内部。
+ *
+ * ## 交互流程
+ *
+ *   选择文件 → 后端读时长校验 → 通过则落盘，失败则弹出**具体原因**
+ *
+ * ## 为什么校验在后端
+ *
+ * 前端 `audio.duration` 可以被绕过（改文件头、扩展名伪装），
+ * 而且如果只在前端拦，用户手动把 5 分钟的歌丢进 AppData 也能生效。
+ * 所以后端 `import_boot_sound` 用 lofty 再读一次真实时长，超限直接拒绝。
+ *
+ * 但**前端仍做一次即时预检** —— 用户选完文件立刻看到"太长了，18.4 秒"，
+ * 不用等 IPC 往返才发现。
+ *
+ * ## 试听
+ *
+ * 🔴 试听播放的是**当前生效的那份**（自定义优先，否则内置）。
+ *    导入成功后立即改为播新导入的，用户不用重启就能验收效果。
+ */
+
+import { FolderOpen, Play, RotateCcw, Square, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { api, mediaUrl } from "@/lib/api";
+import { playBootSound, BUILTIN_BOOT_SRC } from "@/lib/bootSound";
+import { toast } from "@/store/toast";
+import { Button } from "./ui/Button";
+
+/** 与后端 `boot_sound.rs` 的常量保持一致。改一处必须改两处。 */
+const MIN_SECONDS = 3;
+const MAX_SECONDS = 20;
+
+/** 试听时长上限（毫秒）。最长的自定义音频也只有 20 秒，留半秒余量。 */
+const PREVIEW_MAX_MS = MAX_SECONDS * 1000 + 500;
+
+export function BootSoundImport() {
+  /** 当前自定义音频路径（null = 用内置） */
+  const [customPath, setCustomPath] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [playing, setPlaying] = useState(false);
+
+  /** 试听句柄。切换/卸载时必须 stop，否则声音一直挂着 */
+  const previewRef = useRef<{ stop: (d?: number) => void; kill: () => void; setVolume: (v: number) => void; switchSrc: (s: string) => void } | null>(null);
+
+  const refresh = useCallback(() => {
+    void api
+      .bootSoundPath()
+      .then(setCustomPath)
+      .catch((e) => console.warn("[bootSoundImport] 读取自定义音频失败", e));
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    // 卸载时务必停掉试听，否则关掉设置窗后声音还在放
+    return () => {
+      previewRef.current?.stop(0.2);
+      previewRef.current = null;
+    };
+  }, [refresh]);
+
+  const stopPreview = useCallback(() => {
+    previewRef.current?.stop(0.2);
+    previewRef.current = null;
+    setPlaying(false);
+  }, []);
+
+  /**
+   * 试听。
+   *
+   * 播「当前生效的那份」：有自定义就播自定义，否则播内置。
+   * 第二次点同一按钮 = 停止（比再放一遍更符合直觉）。
+   */
+  const togglePreview = async () => {
+    if (playing) {
+      stopPreview();
+      return;
+    }
+    try {
+      const src = customPath ? await mediaUrl(customPath) : BUILTIN_BOOT_SRC;
+      const h = playBootSound(src, 0.85);
+      previewRef.current = h;
+      setPlaying(true);
+      // 播完自动复位按钮状态。用定时器而不是 ended 事件 ——
+      // 句柄没暴露 ended，而这里只需要"看起来播完了"。
+      window.setTimeout(() => {
+        if (previewRef.current === h) {
+          previewRef.current = null;
+          setPlaying(false);
+        }
+      }, PREVIEW_MAX_MS);
+    } catch (e) {
+      toast.error(`试听失败：${e}`);
+    }
+  };
+
+  /**
+   * 选择并导入。
+   *
+   * 顺序：选文件 → 前端预检时长 → 后端正式校验并落盘。
+   * 前端预检只是"快速反馈"，**真正说了算的是后端**。
+   */
+  const pickAndImport = async () => {
+    const picked = await openDialog({
+      multiple: false,
+      directory: false,
+      title: "选择开场主题音",
+      filters: [{ name: "音频", extensions: ["mp3", "m4a", "m4r", "aac", "wav"] }],
+    });
+    if (typeof picked !== "string") return;
+
+    setBusy(true);
+    try {
+      // ---- 前端预检：立刻给出反馈，省掉一次 IPC 往返 ----
+      const secs = await api.bootSoundDuration(picked).catch(() => null);
+      if (secs === null) {
+        toast.error("读不出这段音频的时长，文件可能已损坏或格式不受支持");
+        return;
+      }
+      if (secs < MIN_SECONDS) {
+        toast.error(`太短了：这段音频只有 ${secs.toFixed(1)} 秒，最短需要 ${MIN_SECONDS} 秒`);
+        return;
+      }
+      if (secs > MAX_SECONDS) {
+        toast.error(
+          `太长了：这段音频有 ${secs.toFixed(1)} 秒，最长只能 ${MAX_SECONDS} 秒。可以先用剪辑工具截取一段`
+        );
+        return;
+      }
+
+      // ---- 后端正式校验 + 落盘。失败时 message 就是可显示的中文原因 ----
+      const saved = await api.importBootSound(picked);
+      setCustomPath(saved);
+      stopPreview();
+      toast.success(`开场主题音已更新（${secs.toFixed(1)} 秒），下次启动生效`);
+    } catch (e) {
+      // 后端返回的是带具体秒数的中文提示，直接展示，不要再包一层
+      const msg = typeof e === "string" ? e : String(e);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 恢复内置 */
+  const resetToBuiltin = async () => {
+    setBusy(true);
+    try {
+      stopPreview();
+      await api.clearBootSound();
+      setCustomPath(null);
+      toast.success("已恢复为内置主题音");
+    } catch (e) {
+      toast.error(`恢复失败：${e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-2.5 rounded-[10px] border border-white/55 bg-white/35 p-2.5">
+      {/* 当前状态 */}
+      <div className="flex items-center gap-1.5 text-[10.5px] leading-relaxed text-ink-3">
+        <span className={customPath ? "text-accent-deep" : ""}>
+          {customPath ? "当前：自定义音频" : "当前：内置主题音"}
+        </span>
+        {customPath && (
+          <span className="truncate opacity-70" title={customPath}>
+            · {customPath.split(/[\\/]/).pop()}
+          </span>
+        )}
+      </div>
+
+      {/* 操作按钮 */}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <Button size="xs" variant="soft" onClick={pickAndImport} disabled={busy}>
+          <Upload size={11} strokeWidth={2.4} />
+          {customPath ? "更换音频" : "导入音频"}
+        </Button>
+
+        <Button size="xs" variant="glass" onClick={togglePreview} disabled={busy}>
+          {playing ? <Square size={11} strokeWidth={2.6} /> : <Play size={11} strokeWidth={2.6} />}
+          {playing ? "停止" : "试听"}
+        </Button>
+
+        {customPath && (
+          <Button size="xs" variant="ghost" onClick={resetToBuiltin} disabled={busy}>
+            <RotateCcw size={11} strokeWidth={2.4} />
+            恢复内置
+          </Button>
+        )}
+      </div>
+
+      {/* 限制说明 —— 必须在选择前就写清楚，否则用户白选一次 */}
+      <p className="mt-2 flex items-start gap-1 text-[10px] leading-relaxed text-ink-3/80">
+        <FolderOpen size={10} className="mt-[2px] shrink-0" strokeWidth={2} />
+        <span>
+          支持 mp3 / m4a / wav，时长 {MIN_SECONDS}~{MAX_SECONDS} 秒。
+          超长或过短会直接拒绝并提示具体原因。
+        </span>
+      </p>
+    </div>
+  );
+}

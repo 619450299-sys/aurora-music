@@ -1,0 +1,530 @@
+/**
+ * 浏览器预览用的 Tauri API 替身（只在 `vite.preview.config.ts` 里被别名替换，
+ * 不会进入正式构建的产物）。
+ */
+import type {
+  CoverArt,
+  CredentialStatus,
+  DownloadSettings,
+  DownloadTask,
+  ImportOutcome,
+  LyricLine,
+  ParsedLyrics,
+  Playlist,
+  PlatformCapability,
+  Quality,
+  QueueStats,
+  RemoteSong,
+  SearchResponse,
+  Snapshot,
+  Song,
+  TrackMeta,
+} from "@/lib/types";
+import { LIBRARY_ID } from "@/lib/types";
+
+const now = Math.floor(Date.now() / 1000);
+
+const songs: Song[] = [
+  { id: "s1", filepath: "C:/Music/冈仁波齐.mp3", title: "冈仁波齐", artist: "五年", album: "雪线以上", duration: 258000, lrcPath: "C:/Music/冈仁波齐.lrc", addedAt: now },
+  { id: "s2", filepath: "C:/Music/小城平南.mp3", title: "小城平南", artist: "五年", album: "", duration: 236000, lrcPath: "", addedAt: now },
+  { id: "s3", filepath: "C:/Music/天台夜语.mp3", title: "天台夜语", artist: "五年", album: "", duration: 213000, lrcPath: "", addedAt: now },
+  { id: "s4", filepath: "C:/Music/弦上征途.mp3", title: "弦上征途", artist: "五年", album: "", duration: 271000, lrcPath: "", addedAt: now },
+  { id: "s5", filepath: "C:/Music/你慢点长大.mp3", title: "你慢点长大", artist: "五年", album: "", duration: 305000, lrcPath: "", addedAt: now },
+  { id: "s6", filepath: "C:/Music/光语漫过星墟.mp3", title: "光语漫过星墟", artist: "五年", album: "", duration: 189000, lrcPath: "", addedAt: now },
+];
+
+const playlists: Playlist[] = [
+  { id: "p1", name: "夜里开车", songIds: ["s2", "s3", "s6"] },
+  { id: "p2", name: "藏地民谣", songIds: ["s1", "s4"] },
+];
+
+const lyricTexts = [
+  "夜色漫过安静的窗",
+  "风把路灯吹得摇晃",
+  "我把耳机调到刚好",
+  "听见城市慢慢睡着",
+  "山路尽头还有微光",
+  "像谁在远处轻轻唱",
+  "把心事折成一封信",
+  "寄往没有地址的远方",
+  "你慢一点长大就好",
+  "我慢一点变老就好",
+  "风穿过经幡的缝隙",
+  "带走了所有的喧闹",
+  "如果还有一首歌没唱完",
+  "就让它一直唱下去",
+];
+
+const lyrics: ParsedLyrics = {
+  lines: lyricTexts.map<LyricLine>((text, i) => ({ timeMs: 8000 + i * 9000, text })),
+  title: "冈仁波齐",
+  artist: "五年",
+  album: "雪线以上",
+  offsetMs: 0,
+};
+
+const settings = {
+  volume: 72,
+  playMode: "sequence",
+  effect: "classical",
+  accent: "aurora",
+  lyricFontSize: 50,
+  lyricScheme: "lime",
+  lyricOpacity: 70,
+  lyricAlign: "center",
+  lyricFluidBackdrop: true,
+  lyricFluidIntensity: 100,
+  lastSongId: "s1",
+};
+
+const snapshot = (): Snapshot => ({
+  songs,
+  // 每次返回新数组：zustand 用 Object.is 比较引用，同一引用不会触发重渲染
+  playlists: [...playlists],
+  currentId: LIBRARY_ID,
+  settings,
+  dataDir: "C:\\Users\\you\\AppData\\Roaming\\com.fiveyears.auroramusic",
+});
+
+const importOutcome = (): ImportOutcome => ({ added: 0, skipped: 0, locked: 0, snapshot: snapshot() });
+
+const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+
+export async function mediaUrl(_path: string): Promise<string> {
+  await wait(10);
+  return "";
+}
+
+export const api = {
+  snapshot: async () => (await wait(), snapshot()),
+  settings: async () => settings,
+  setSetting: async () => {},
+  importFiles: async () => (await wait(200), importOutcome()),
+  importFolder: async () => (await wait(300), importOutcome()),
+  rescanFolders: async () => null,
+  probeDurations: async () => (await wait(200), snapshot()),
+  removeSongs: async () => snapshot(),
+  // 预览里要能真的切歌单，否则没法验证「切换歌单后正在播放的曲目不被顶掉」
+  setCurrent: async (id?: string) => ({
+    ...snapshot(),
+    currentId: id ?? LIBRARY_ID,
+  }),
+  attachLyric: async () => snapshot(),
+  updateSongMeta: async () => snapshot(),
+  // 预览里真的要能建歌单，否则没法验证"歌单多了会不会挤爆"
+  createPlaylist: async (name?: string) => {
+    playlists.push({ id: `p${playlists.length + 1}_${Date.now()}`, name: name ?? "新歌单", songIds: [] });
+    return snapshot();
+  },
+  renamePlaylist: async () => snapshot(),
+  deletePlaylist: async () => snapshot(),
+  addToPlaylist: async () => snapshot(),
+  removeFromPlaylist: async () => snapshot(),
+  // 按路径返回不同内容，便于验证「关联歌词」是否真的换了来源
+  readLyrics: async (path: string) => {
+    await wait(80);
+    if (path.includes("新关联")) {
+      return {
+        ...lyrics,
+        lines: [
+          { timeMs: 0, text: "（这是新关联的歌词文件）" },
+          { timeMs: 3000, text: "第一行来自新文件" },
+          { timeMs: 8000, text: "第二行来自新文件" },
+        ],
+      };
+    }
+    return lyrics;
+  },
+  findLyric: async () => lyrics.lines.length && true ? "C:/Music/demo.lrc" : null,
+  // 预览里造一份起伏的能量包络：每 400ms 一个字，第 3 个字拖长音
+  analyzeEnergy: async (path: string) => {
+    void path;
+    const stepMs = 50;
+    const rms: number[] = [];
+    for (let t = 0; t < 200_000; t += stepMs) {
+      const inLine = t % 3500;
+      // 0-2400 有唱（每 400ms 一个字的包络），2400-3500 间奏静音
+      let v = 0.02;
+      if (inLine < 2400) {
+        const k = Math.floor(inLine / 400);
+        v = k === 2 ? 0.5 : (inLine % 400) < 80 ? 0.6 : 0.32;
+      }
+      rms.push(v);
+    }
+    return { rms, durationMs: 200_000, stepMs };
+  },
+  revealPath: async () => {},
+  openDataDir: async () => {},
+  openLyricsWindow: async () => {},
+  closeLyricsWindow: async () => {},
+  // ---- 曲库体检（预览环境模拟数据） ----
+  healthScan: async () => ({
+    total: 128,
+    dims: [
+      { key: "missing", label: "缺失文件", count: 2, items: [] },
+      { key: "duplicate", label: "重复曲目", count: 4, items: [] },
+      { key: "tags", label: "标签残缺", count: 55, items: [] },
+      { key: "quality", label: "低码率 / 假无损", count: 14, items: [] },
+      { key: "media", label: "无歌词 / 无封面", count: 31, items: [] },
+      { key: "naming", label: "命名不规范", count: 9, items: [] },
+    ],
+  }),
+  healthDetail: async (dim: string) => {
+    const label: Record<string, string> = {
+      missing: "缺失文件", duplicate: "重复曲目", tags: "标签残缺",
+      quality: "低码率 / 假无损", media: "无歌词 / 无封面", naming: "命名不规范",
+    };
+    const mk = (i: number) => ({
+      id: `demo-${dim}-${i}`,
+      title: ["我想_有你真好", "夜行【DJ版】", "弦上征途", "月色很重"][i % 4],
+      artist: "五年",
+      path: `C:/Music/示例专辑/我想_有你真好 (${i + 1}).mp3`,
+      detail: dim === "naming" ? "含下划线 / 带【】标记" : "缺专辑 / 时长未知",
+      action: "none",
+      size: 4_800_000 + i * 320_000,
+      duration: 233_000 + i * 1000,
+    });
+    const n = dim === "naming" ? 4 : 2;
+    return {
+      key: dim,
+      label: label[dim] ?? dim,
+      count: n,
+      items: Array.from({ length: n }, (_, i) => mk(i)),
+    };
+  },
+
+  // ---- 批量改名（预览环境模拟） ----
+  // 模拟真实的「脏名字 → 规范化」场景：
+  // 旧名带下划线/【】，新名已按 rename.rs 的规则清洗
+  renamePlan: async (ids: string[], template: string) =>
+    ids.map((id, i) => {
+      const dirty = i === 0 ? "此生必驾318_英语版" : i === 1 ? "夜行【DJ版】" : "我想_有你真好";
+      const clean = i === 0 ? "此生必驾318 英语版" : i === 1 ? "夜行 (DJ版)" : "我想 有你真好";
+      const stem = template === "trackTitle" ? `0${i + 1}. ${clean}` : `五年 - ${clean}`;
+      return {
+        id,
+        oldName: `五年 - ${dirty}.mp3`,
+        newName: `${stem}.mp3`,
+        oldPath: `C:/Music/示例专辑/五年 - ${dirty}.mp3`,
+        newPath: `C:/Music/示例专辑/${stem}.mp3`,
+        status: i === 2 ? "conflict" : "ok",
+        message: i === 2 ? "同名文件已存在，为避免覆盖已跳过" : "",
+      };
+    }),
+  renameApply: async () => ({ outcome: { renamed: 0, skipped: 0, failed: [] }, snapshot: snapshot() }),
+  renameUndo: async () => "预览环境不支持撤销",
+  renameCanUndo: async () => false,
+  writeTextFile: async () => {},
+  toggleLyricsWindow: async () => false,
+  lyricsWindowVisible: async () => false,
+  saveWindowSize: async () => {},
+  saveLyricsGeometry: async () => {},
+
+  // 预览替身：原生引擎不存在，全部返回"未启动"
+  nativeStart: async () => ({
+    running: false,
+    device: "",
+    sample_rate: 0,
+    channels: 0,
+    sample_format: "",
+    exclusive_requested: false,
+    exclusive_engaged: false,
+    bit_perfect: false,
+    bit_perfect_reason: "预览模式",
+    exclusive_error: null,
+    exclusive_format: "",
+  }),
+  nativeStatus: async () => ({
+    // 预览里假装引擎在独占跑，否则「完美比特」药丸永远不出现，没法看视觉。
+    // 源 44.1k / 输出 48k → 如实模拟「关掉跟随采样率」时的重采样场景，
+    // 这样预览里也能验证「无重采样」那一项会不会正确显示未达成。
+    running: true,
+    device: "扬声器 (Realtek(R) Audio)",
+    sample_rate: 48000,
+    source_rate: 48000,
+    rate_matched: true,
+    channels: 2,
+    sample_format: "S24_4LE",
+    exclusive_requested: true,
+    exclusive_engaged: true,
+    bit_perfect: true,
+    bit_perfect_reason: null,
+    exclusive_error: null,
+    exclusive_format: "S24_4LE",
+    eq_enabled: false,
+    dynamics_enabled: false,
+  }),
+  nativeLoad: async () => {},
+  nativePlayFile: async () => {},
+  nativePlay: async () => {},
+  nativePause: async () => {},
+  nativeSeek: async () => {},
+  nativeSetVolume: async () => {},
+  nativePosition: async () => null,
+  nativeEnded: async () => false,
+  nativeProbeRate: async () => null,
+  nativeDurationOf: async () => null,
+  nativeSetEq: async () => {},
+  nativeEqState: async () => [false, [0, 0, 0, 0, 0, 0]],
+  nativeSetSpectrum: async () => {},
+  nativeStop: async () => {},
+  // ---- 开场主题音（预览环境无后端，一律走内置） ----
+  bootSoundPath: async () => null,
+  importBootSound: async () => {
+    throw new Error("预览环境不支持导入音频");
+  },
+  clearBootSound: async () => {},
+  bootSoundDuration: async () => null,
+  nativeDevices: async (): Promise<{name:string;is_default:boolean;exclusive_capable:boolean}[]> => [],
+  nativeSetExclusive: async () => ({
+    running: false,
+    device: "",
+    sample_rate: 0,
+    channels: 0,
+    sample_format: "",
+    exclusive_requested: false,
+    exclusive_engaged: false,
+    bit_perfect: false,
+    bit_perfect_reason: "预览模式",
+    exclusive_error: null,
+    exclusive_format: "",
+  }),
+  nativeIsEqBypassed: async () => true,
+  nativeLog: async () => {},
+  nativeSetDynamics: async () => {},
+  nativeDiag: async () => ({
+    frames_served: 0,
+    errors: 0,
+    alive: false,
+    device: "",
+    rate: 0,
+    position_ms: 0,
+    duration_ms: 0,
+    playing: false,
+  }),
+  quit: async () => {},
+  // 嗅探规则：预览模式只回默认值，不写盘
+  snifferRulesGet: async () => ({
+    effective: {},
+    userText: "",
+    default: {},
+    valid: true,
+  }),
+  snifferRulesValidate: async () => ({ ok: true, errors: [] }),
+  snifferRulesSet: async () => true,
+  snifferRulesReset: async () => true,
+  snifferRulesTest: async (platform: string) => `[预览] ${platform} 不支持实际探测`,
+  // ---- 网络导入（预览用假数据：只驱动 UI，不落盘）----
+  resolveLink: async (): Promise<RemoteSong> => ({
+    platform: "netease",
+    platformName: "网易云音乐",
+    songId: "1901371647",
+    name: "冈仁波齐",
+    artist: "五年",
+    album: "雪线以上",
+    duration: 258000,
+    streams: [
+      {
+        url: "https://example.com/a.flac",
+        quality: "lossless" as Quality,
+        ext: "flac",
+        referer: "https://music.163.com/",
+      },
+    ],
+    lyricText: lyricTexts.join("\n"),
+    coverUrl: "",
+    downloadable: true,
+    note: "",
+    requestedQuality: "lossless" as Quality,
+    availableQuality: "lossless" as Quality,
+    sourceRef: "",
+  }),
+  downloadEnqueue: async () => `dl-${Date.now()}`,
+  downloadList: async (): Promise<[DownloadTask[], QueueStats]> => [
+    [],
+    { total: 0, active: 0, queued: 0, completed: 0, failed: 0, paused: 0, bytesDone: 0 },
+  ],
+  downloadPause: async () => true,
+  downloadResume: async () => true,
+  downloadCancel: async () => true,
+  downloadRetry: async () => true,
+  downloadRemove: async () => true,
+  downloadPauseAll: async () => 0,
+  downloadClearFinished: async () => 0,
+  downloadSettingsGet: async (): Promise<DownloadSettings> => ({
+    concurrency: 3,
+    maxAttempts: 3,
+    preferredQuality: "lossless",
+    fallbackChain: ["lossless", "high", "standard"],
+    embedCover: true,
+    saveLyrics: true,
+    retryBaseMs: 1200,
+    speedLimitKbps: 0,
+    saveDir: "",
+  }),
+  downloadSettingsSet: async (s: DownloadSettings) => s,
+  downloadPlatforms: async (): Promise<PlatformCapability[]> => [
+    { key: "netease", name: "网易云音乐", audio: true, lyrics: true, needsLogin: false, note: "完整支持" },
+    { key: "kugou", name: "酷狗音乐", audio: true, lyrics: true, needsLogin: false, note: "分享链解析" },
+    { key: "qqmusic", name: "QQ 音乐", audio: false, lyrics: true, needsLogin: true, note: "仅歌词" },
+  ],
+  downloadIngest: async (): Promise<Snapshot> => snapshot(),
+  downloadQualities: async (): Promise<[Quality, string][]> => [
+    ["master", "超清母带"],
+    ["lossless", "无损"],
+    ["high", "高品质 320k"],
+    ["standard", "标准 128k"],
+    ["low", "低码率"],
+  ],
+  // ---- 音源账号（预览：内存里存，刷新即丢）----
+  openExternal: async () => {},
+  credentialStatus: async (): Promise<CredentialStatus[]> => [
+    {
+      platform: "netease",
+      loggedIn: false,
+      summary: "未登录",
+      requiredFields: [
+        { key: "cookie", label: "Cookie", placeholder: "MUSIC_U=xxxx", secret: true },
+      ],
+      unlockHint: "登录后可获取会员曲目的无损音质",
+      steps: [
+        { text: "用系统浏览器打开网易云音乐网页版，扫码登录", key: "" },
+        { text: "按 F12 → Application → Cookies", key: "" },
+        { text: "找到这一行，双击 Value 复制", key: "MUSIC_U" },
+      ],
+      loginUrl: "https://music.163.com/#/login",
+      note: "Cookie 有效期通常几个月。",
+      vaultError: "",
+    },
+    {
+      platform: "kugou",
+      loggedIn: false,
+      summary: "未登录",
+      requiredFields: [
+        { key: "token", label: "Token", placeholder: "Cookie 里的 token", secret: true },
+        { key: "userid", label: "用户 ID", placeholder: "Cookie 里的 userid", secret: false },
+      ],
+      unlockHint: "登录后可下载需付费/VIP 的曲目",
+      steps: [
+        { text: "打开酷狗网页版并登录", key: "" },
+        { text: "F12 → Application → Cookies，复制 Value", key: "token" },
+        { text: "同样方式复制", key: "userid" },
+      ],
+      loginUrl: "https://www.kugou.com/",
+      note: "只需要 token 和 userid 两项。",
+      vaultError: "",
+    },
+    {
+      platform: "qqmusic",
+      loggedIn: false,
+      summary: "未登录",
+      requiredFields: [
+        { key: "uin", label: "QQ 号", placeholder: "例如 123456789", secret: false },
+        { key: "authst", label: "authst", placeholder: "Cookie 里的 qm_keyst", secret: true },
+      ],
+      unlockHint: "登录后才能拿到音频直链（否则仅歌词）",
+      steps: [
+        { text: "打开 QQ 音乐网页版扫码登录", key: "" },
+        { text: "F12 → Application → Cookies，复制 Value", key: "qm_keyst" },
+        { text: "uin 填你的 QQ 号", key: "uin" },
+      ],
+      loginUrl: "https://y.qq.com/",
+      note: "authst 等同密码，切勿外传。",
+      vaultError: "",
+    },
+  ],
+  credentialSave: async (platform: string) => (await api.credentialStatus()).map((s) =>
+    s.platform === platform
+      ? { ...s, loggedIn: true, summary: "已登录 · 2 项凭据" }
+      : s
+  ),
+  credentialClear: async (platform: string) =>
+    (await api.credentialStatus()).map((s) =>
+      s.platform === platform ? { ...s, loggedIn: false, summary: "未登录" } : s
+    ),
+
+  // ---- 关键词搜索（预览：假数据只驱动 UI）----
+  musicSearch: async (query: string): Promise<SearchResponse> => {
+    await wait(420);
+    const mk = (
+      i: number,
+      src: string,
+      name: string,
+      qs: Quality[],
+      dur: number
+    ) => ({
+      sourceId: src,
+      sourceName: src === "netease" ? "网易云音乐" : src === "kugou" ? "酷狗音乐" : "QQ音乐",
+      trackId: `${src}-${i}`,
+      title: i === 0 ? query : name,
+      artist: "周杰伦",
+      album: "叶惠美",
+      durationSecs: dur,
+      coverUrl: "",
+      availableQualities: qs,
+      qualitiesProbed: qs.length > 0,
+      requestedQuality: "lossless" as Quality,
+      effectiveQuality: qs.includes("lossless") ? ("lossless" as Quality) : (qs[0] ?? null),
+      downgraded: qs.length > 0 && !qs.includes("lossless"),
+    });
+    return {
+      query,
+      results: [
+        mk(0, "netease", "", ["master", "lossless", "high", "standard"], 269),
+        mk(1, "kugou", "晴天", ["lossless", "high", "standard"], 269),
+        mk(2, "qqmusic", "晴天 (Live)", [], 288),
+        mk(3, "netease", "晴天 (钢琴版)", [], 210),
+        mk(4, "kugou", "晴天 (女声版)", ["high", "standard"], 255),
+        mk(5, "netease", "晴天 (吉他版)", ["lossless", "high"], 231),
+        mk(6, "kugou", "晴天 (DJ版)", ["standard"], 301),
+        mk(7, "qqmusic", "晴天 (伴奏)", [], 269),
+        mk(8, "netease", "晴天 (现场)", ["high"], 342),
+        mk(9, "kugou", "晴天 (纯音乐)", ["lossless"], 269),
+        mk(10, "netease", "晴天 (童声)", ["standard"], 198),
+        mk(11, "kugou", "晴天 (钢琴慢版)", ["high"], 287),
+      ],
+      sources: [
+        { sourceId: "netease", sourceName: "网易云音乐", state: "ok", message: "3 条", count: 3, elapsedMs: 401 },
+        { sourceId: "kugou", sourceName: "酷狗音乐", state: "ok", message: "5 条", count: 5, elapsedMs: 221 },
+        { sourceId: "qqmusic", sourceName: "QQ音乐", state: "error", message: "接口已变更", count: 0, elapsedMs: 90 },
+      ],
+      elapsedMs: 430,
+    };
+  },
+  resolveTrack: async (sourceId: string, trackId: string): Promise<RemoteSong> => ({
+    platform: sourceId,
+    platformName: sourceId,
+    songId: trackId,
+    name: "晴天",
+    artist: "周杰伦",
+    album: "叶惠美",
+    duration: 269000,
+    streams: [],
+    lyricText: "",
+    coverUrl: "",
+    downloadable: true,
+    note: "",
+    requestedQuality: "lossless",
+    availableQuality: "high",
+    sourceRef: "",
+  }),
+
+  trackMeta: async (path: string): Promise<TrackMeta> => ({
+    format: "Mp3",
+    title: path.split("/").pop()?.replace(/\.mp3$/, "") ?? null,
+    artist: "五年",
+    album: "雪线以上",
+    albumArtist: "五年",
+    genre: null,
+    year: null,
+    trackNo: null,
+    durationMs: 258000,
+    bitrate: 320,
+    sampleRate: 44100,
+    bitsPerSample: 16,
+    channels: 2,
+    cover: null,
+  }),
+  trackCover: async (): Promise<CoverArt | null> => null,
+  remoteCover: async (): Promise<CoverArt> => ({ mime: "image/jpeg", dataBase64: "" }),
+};

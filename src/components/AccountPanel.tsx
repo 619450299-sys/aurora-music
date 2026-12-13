@@ -1,0 +1,321 @@
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ExternalLink,
+  Info,
+  KeyRound,
+  Loader2,
+  LogOut,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import type { CredentialStatus } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { toast } from "@/store/toast";
+import { Button } from "./ui/Button";
+
+/**
+ * 音源账号面板 —— **只支持手动填写 Cookie，没有一键登录**。
+ *
+ * 🔴 为什么不做「内嵌 webview 打开平台登录页、自动读取 cookie」：
+ * 实机验证失败，三条障碍都无法绕开 ——
+ * 1. 三个平台的页面都做了反嵌入检测（判断 `top.location`），
+ *    webview 加载后主动清空页面 → 白屏。
+ * 2. Windows WebView2 的 `cookies()` 在同步/阻塞上下文里会锁死消息循环
+ *    （wry#583），表现为窗口白屏且点关闭无响应。
+ * 3. 登录常跳到 passport/ptlogin 子域，cookie 落子域，主域读不到。
+ *
+ * 所以保留手动填写（用户从浏览器 F12 复制），并把获取步骤写清楚。
+ *
+ * 另外两条约束：
+ * 1. **凭据只写不读** —— 保存后前端只拿到脱敏摘要，换一次必须整段重填。
+ * 2. 未登录不是错误状态，只是「用不了 VIP 曲目」，文案要这么写。
+ * 3. 凭据落系统凭据管理器；它不可用时明确告知「仅本次运行有效」。
+ */
+export function AccountPanel() {
+  const [list, setList] = useState<CredentialStatus[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [account, setAccount] = useState("");
+  const [saving, setSaving] = useState(false);
+  /** 正在展开手动填写的平台 */
+  const [manual, setManual] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setList(await api.credentialStatus());
+      setError("");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const save = async (platform: string) => {
+    setSaving(true);
+    try {
+      const next = await api.credentialSave(platform, account, draft);
+      setList(next);
+      setManual(null);
+      setDraft({});
+      setAccount("");
+      const st = next.find((s) => s.platform === platform);
+      toast.success(
+        st?.vaultError ? "已登录（仅本次运行有效）" : `已保存 ${platformName(platform)} 登录信息`
+      );
+    } catch (e) {
+      toast.error(`保存失败：${e}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const clear = async (platform: string) => {
+    try {
+      setList(await api.credentialClear(platform));
+      toast.info(`已退出 ${platformName(platform)}`);
+    } catch (e) {
+      toast.error(`退出失败：${e}`);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center gap-2 py-10 text-[11.5px] text-ink-3">
+        <Loader2 size={13} className="animate-spin" /> 读取登录状态…
+      </div>
+    );
+  }
+
+  const vaultErr = list.find((s) => s.vaultError)?.vaultError;
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-start gap-2 rounded-inner border border-white/60 bg-white/40 p-3">
+        <ShieldCheck size={14} className="mt-0.5 shrink-0 text-accent-deep" />
+        <p className="text-[10.5px] leading-relaxed text-ink-3">
+          登录信息保存在<strong className="text-ink-2">系统凭据管理器</strong>
+          （Windows 凭据管理器 / macOS 钥匙串），不写入本地 JSON 配置。
+          登录只用于获取你自己账号本来有权限的音质，不会上传或共享。
+        </p>
+      </div>
+
+      {vaultErr && (
+        <div className="flex items-start gap-2 rounded-ctl bg-[rgba(192,138,46,0.13)] px-3 py-2 text-[10.5px] leading-relaxed text-[#8A6114]">
+          <TriangleAlert size={12} className="mt-0.5 shrink-0" />
+          {vaultErr}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-ctl bg-[rgba(240,67,92,0.1)] px-3 py-2 text-[11px] text-[#B71F35]">
+          {error}
+        </div>
+      )}
+
+      {list.map((p) => (
+        <div
+          key={p.platform}
+          className="rounded-inner border border-white/60 bg-white/40 p-3"
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className={cn(
+                "h-1.5 w-1.5 shrink-0 rounded-full",
+                p.loggedIn ? "bg-[#11A67F]" : "bg-[rgba(120,126,180,0.6)]"
+              )}
+            />
+            <p className="text-[12px] font-semibold text-ink">{platformName(p.platform)}</p>
+            {p.loggedIn && (
+              <span className="pill h-[18px] px-1.5 text-[9.5px]">
+                <CheckCircle2 size={9} /> {p.summary}
+              </span>
+            )}
+            <div className="ml-auto flex items-center gap-1.5">
+              {p.loggedIn ? (
+                <>
+                  <Button variant="ghost" size="xs" onClick={() => setManual(p.platform)}>
+                    <KeyRound size={11} /> 更换
+                  </Button>
+                  <Button variant="danger" size="xs" onClick={() => void clear(p.platform)}>
+                    <LogOut size={11} /> 退出
+                  </Button>
+                </>
+              ) : (
+                <Button variant="soft" size="xs" onClick={() => setManual(p.platform)}>
+                  <KeyRound size={11} /> 登录
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <p className="mt-1 text-[10.5px] text-ink-3">{p.unlockHint}</p>
+
+          <AnimatePresence initial={false}>
+            {manual === p.platform && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="mt-2.5 space-y-2 border-t border-[var(--line)] pt-2.5">
+                  <HowToGet status={p} />
+                  {p.requiredFields.map((f) => (
+                    <label key={f.key} className="block">
+                      <span className="mb-1 block text-[10.5px] font-semibold text-ink-2">
+                        {f.label}
+                      </span>
+                      <input
+                        type={f.secret ? "password" : "text"}
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={draft[f.key] ?? ""}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, [f.key]: e.target.value }))
+                        }
+                        placeholder={f.placeholder}
+                        className="w-full rounded-[10px] bg-white/75 px-2.5 py-2 text-[11.5px] font-medium text-ink outline-none ring-1 ring-white/80 placeholder:text-[10.5px] placeholder:text-ink-3 focus:ring-2 focus:ring-[var(--accent-soft)]"
+                      />
+                    </label>
+                  ))}
+                  <label className="block">
+                    <span className="mb-1 block text-[10.5px] font-semibold text-ink-2">
+                      账号备注<span className="ml-1 font-normal text-ink-3">（可选，仅用于回显）</span>
+                    </span>
+                    <input
+                      value={account}
+                      onChange={(e) => setAccount(e.target.value)}
+                      placeholder="例如 QQ 号或昵称"
+                      className="w-full rounded-[10px] bg-white/75 px-2.5 py-2 text-[11.5px] font-medium text-ink outline-none ring-1 ring-white/80 placeholder:text-[10.5px] placeholder:text-ink-3 focus:ring-2 focus:ring-[var(--accent-soft)]"
+                    />
+                  </label>
+                  <div className="flex items-center justify-end gap-2 pt-0.5">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        setManual(null);
+                        setDraft({});
+                        setAccount("");
+                      }}
+                    >
+                      取消
+                    </Button>
+                    <Button
+                      variant="accent"
+                      size="xs"
+                      disabled={saving || Object.values(draft).every((v) => !v.trim())}
+                      onClick={() => void save(p.platform)}
+                    >
+                      {saving ? <Loader2 size={11} className="animate-spin" /> : "保存登录"}
+                    </Button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 手动获取凭据的引导。
+ *
+ * 步骤由后端下发（`CredentialStatus.steps`），前端只负责渲染 ——
+ * 平台页面结构一变，改 Rust 一处即可，不用动这里。
+ *
+ * 默认展开：第一次用的人正是需要看这个的时候，藏起来等于没写。
+ */
+function HowToGet({ status }: { status: CredentialStatus }) {
+  const [open, setOpen] = useState(true);
+  if (status.steps.length === 0) return null;
+
+  const openSite = () => {
+    if (!status.loginUrl) return;
+    // 🔴 不能用 window.open：Tauri 的 WebView2 会拦截脚本弹窗，
+    // 表现为「点了完全没反应」。必须走后端调系统浏览器。
+    void api
+      .openExternal(status.loginUrl)
+      .catch((e) => toast.error(`打开浏览器失败：${e}`));
+  };
+
+  return (
+    <div className="rounded-[12px] bg-[var(--accent-soft)]/45 p-2.5">
+      <div className="flex items-center gap-1.5">
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        >
+          <Info size={11} className="shrink-0 text-accent-deep" />
+          <span className="text-[10.5px] font-semibold text-accent-deep">
+            怎么获取？{status.steps.length} 步
+          </span>
+          <ChevronDown
+            size={11}
+            className={cn(
+              "shrink-0 text-accent-deep/70 transition-transform duration-200",
+              open && "rotate-180"
+            )}
+          />
+        </button>
+        {status.loginUrl && (
+          <Button variant="glass" size="xs" className="shrink-0" onClick={openSite}>
+            <ExternalLink size={10} /> 打开登录页
+          </Button>
+        )}
+      </div>
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.ol
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden"
+          >
+            <div className="mt-2 space-y-1.5">
+              {status.steps.map((step, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <span className="mt-[1px] flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-full bg-white/85 text-[8.5px] font-bold text-accent-deep">
+                    {i + 1}
+                  </span>
+                  <span className="text-[10.5px] leading-[1.65] text-ink-2">
+                    {step.text}
+                    {step.key && (
+                      <code className="ml-1 rounded-[4px] bg-white/90 px-1 py-[1px] text-[10px] font-semibold text-accent-deep">
+                        {step.key}
+                      </code>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </div>
+            {status.note && (
+              <p className="mt-1.5 border-t border-white/50 pt-1.5 text-[9.5px] leading-relaxed text-ink-3">
+                {status.note}
+              </p>
+            )}
+          </motion.ol>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function platformName(key: string) {
+  return key === "netease" ? "网易云音乐" : key === "kugou" ? "酷狗音乐" : key === "qqmusic" ? "QQ 音乐" : key;
+}
