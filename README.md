@@ -8,6 +8,27 @@
 - 播放：**Web Audio** 信号链（10 段参数 EQ → 压缩 → 立体声加宽 → 混响 → 软限幅），`AnalyserNode` 拿真实 PCM 做 48 段频谱
 - 视觉：浅紫玻璃拟态（冷白画布 + 淡紫渐变 + 白色毛玻璃卡片 + 单一紫罗兰强调色）
 
+## 界面
+
+| 主界面 | 桌面歌词 |
+|---|---|
+| ![主界面](docs/screenshots/main.jpg) | ![桌面歌词](docs/screenshots/lyrics.jpg) |
+
+| 音效链与 EQ | 启动页 |
+|---|---|
+| ![音效](docs/screenshots/eq.jpg) | ![启动页](docs/screenshots/welcome.jpg) |
+
+## 下载
+
+不想装 Rust / Node 环境的话，直接取现成安装包：
+
+| 版本 | 说明 |
+|---|---|
+| 安装版 | 装进系统，带开始菜单与卸载项 |
+| 便携版 | 免安装，解压即用，不写注册表 |
+
+→ [Releases 页面](https://github.com/619450299-sys/aurora-music/releases)
+
 ## 目录
 
 ```
