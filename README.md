@@ -1,5 +1,10 @@
 # Aurora Music 2.0
 
+[![Release](https://img.shields.io/github/v/release/619450299-sys/aurora-music?style=flat-square&color=7c6bd9)](https://github.com/619450299-sys/aurora-music/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/619450299-sys/aurora-music/total?style=flat-square&color=7c6bd9)](https://github.com/619450299-sys/aurora-music/releases)
+[![License](https://img.shields.io/github/license/619450299-sys/aurora-music?style=flat-square&color=7c6bd9)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-7c6bd9?style=flat-square)](#下载)
+
 本地音乐播放器。**Tauri 2 + React/TS + Rust 后端**，替代原 PySide6 版本。
 
 - 壳：Tauri 2（Rust 内核 + 系统 WebView2，非 Electron）
