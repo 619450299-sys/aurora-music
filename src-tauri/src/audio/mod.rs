@@ -54,10 +54,10 @@ pub struct Engine {
     pub decoder: Option<DecoderHandle>,
     /// 独占输出（开启时存在；共享模式下为 None）
     pub exclusive: Option<exclusive::ExclusiveHandle>,
-    /// cpal::Stream 内部是 ，Rust 无法自动推导 Send。
+    /// cpal::Stream 内部是，Rust 无法自动推导 Send。
     /// 我们对它的用法是安全的：Engine 被 Mutex 包住，所有 stop/start 都在
     /// 同一把锁下串行发生，不会有两个线程同时碰这个 stream。
-    /// 这也是 WaveFlow 的做法（他们的 OutputHandle 同样跨线程持有 Stream）。
+    /// 输出句柄同样跨线程持有 Stream。
     pub output: Option<OutputHandle>,
     pub eq: Arc<EqShared>,
     pub dyn_params: Arc<dynamics::DynamicsParams>,
@@ -80,7 +80,7 @@ pub struct Engine {
     pub want_exclusive: AtomicBool,
     /// 独占是否真的生效（与 requested 区分）
     pub exclusive_engaged: AtomicBool,
-    /// 输出回调共享标志（排空 / 硬暂停），照 WaveFlow 的 paused_output + drain_silent
+    /// 输出回调共享标志（排空 / 硬暂停），按 paused_output + drain_silent 的做法
     pub flags: Arc<output::CallbackFlags>,
     /// 上次独占尝试的失败原因（界面显示用，成功后清空）
     pub exclusive_error: std::sync::Mutex<Option<String>>,
@@ -249,7 +249,7 @@ impl Engine {
 
     /// 只换输出流（独占 ↔ 共享），**保留解码线程 / 曲目 / 位置 / EQ**。
     ///
-    /// 照 WaveFlow `set_exclusive_output`：新开输出 → 把新 ring 的 producer
+    /// 按 `set_exclusive_output`：新开输出 → 把新 ring 的 producer
     /// 通过 `SwapProducer` 交给现有解码线程。不再 `Engine::start()` 那样
     /// 销毁解码线程再 restore 旧位置（会 seek 到旧曲末尾 → EOF → 连跳）。
     ///

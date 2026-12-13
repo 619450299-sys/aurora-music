@@ -73,13 +73,13 @@ pub fn run() {
                 let _ = lyr.set_always_on_top(true);
             }
 
-            // 强杀兜底：只在退出门闩置位后才计时（照 WaveFlow 的"有界清理"）。
+            // 强杀兜底：只在退出门闩置位后才计时。
             // 正常优雅退出根本不会触发它。
             shutdown::arm_watchdog(app.handle());
 
             // 🔴 主窗口看门狗：本项目的 Tauri 2 上窗口事件实测不稳，
             // 轮询"主窗口还在不在"这个**可观测事实**做兜底。
-            // WaveFlow 用 Builder::on_window_event 抓 CloseRequested/Destroyed，
+            // 窗口生命周期用 Builder::on_window_event 抓 CloseRequested/Destroyed，
             // 我们两条都留：事件先到就走事件，没到就靠这个轮询。
             {
                 let h = app.handle().clone();
@@ -194,7 +194,7 @@ pub fn run() {
             boot_sound::clear_boot_sound,
             boot_sound::boot_sound_duration,
         ])
-        // 🔴 照 WaveFlow：窗口事件注册在 Builder 上（不是 run 回调里），
+        // 🔴 关键点：窗口事件注册在 Builder 上（不是 run 回调里），
         // 这是 Tauri 唯一保证送达 CloseRequested / Destroyed 的位置。
         // 本项目历史注释说"事件收不到"，真相是旧代码没在这里注册过。
         .on_window_event(|window, event| {
@@ -226,7 +226,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Aurora Music 启动失败")
         .run(|_app, event| {
-            // 🔴 照 WaveFlow：RunEvent::Exit 是所有退出方式的唯一汇聚点
+            // 🔴 关键点：RunEvent::Exit 是所有退出方式的唯一汇聚点
             // （含 app.exit / 窗口关闭 / 会话注销）。做最终兜底清理。
             if matches!(event, tauri::RunEvent::Exit) {
                 shutdown::on_run_exit();

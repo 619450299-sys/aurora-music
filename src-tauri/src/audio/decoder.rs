@@ -25,7 +25,7 @@ use super::spectrum::SpectrumAnalyzer;
 
 /// 解码线程想在输出前面攒多少帧：约 1 秒 @48kHz。
 ///
-/// 照 WaveFlow 的 `RING_FRAMES` 语义 —— 这是**目标**，
+/// 按 `RING_FRAMES` 语义 —— 这是**目标**，
 /// 实际容量要按「可能出现的最高采样率」预留。
 pub const RING_FRAMES: usize = 48_000;
 
@@ -34,13 +34,13 @@ pub const RING_FRAMES: usize = 48_000;
 /// 🔴 这里必须按**最高可能采样率**预留，不能按 48k 算。
 /// 之前写的是 `48_000 * 2`（48k 立体声 1 秒），在 192kHz 下
 /// 只剩 **0.125 秒** —— 机器一忙就欠载（爆音、卡顿）。
-/// 现在按 192kHz × 8 声道预留，代价 48_000*8*4B = 1.5MB（与 WaveFlow 同量级），
+/// 现在按 192kHz × 8 声道预留，代价 48_000*8*4B = 1.5MB（同一量级），
 /// 换来的是任何采样率下都有 ≥0.5 秒余量。
 pub const RING_CAPACITY: usize = RING_FRAMES * 8;
 
 /// 解码线程的输入命令
 pub enum DecoderCommand {
-    /// 装载并立即播放（照 WaveFlow 的 `LoadAndPlay`）。
+    /// 装载并立即播放。
     /// 分成 Load + Resume 两个命令会有竞态：中间态 playing 可能还是 false，
     /// 解码循环空转一轮就错过第一批数据。
     LoadAndPlay(PathBuf),
@@ -49,7 +49,7 @@ pub enum DecoderCommand {
     Resume,
     Seek(u64),
     SetVolume(f32),
-    /// 换输出线程时把新 ring 的 producer 交给**现有**解码线程（照 WaveFlow）。
+    /// 换输出线程时把新 ring 的 producer 交给**现有**解码线程。
     /// 切独占只换输出端，解码线程 / 曲目 / 位置 / EQ 状态全部保留，
     /// 不再走「销毁重建 + restore 旧位置 + seek」那条会连跳的路。
     SwapProducer(Producer<f32>),
@@ -69,7 +69,7 @@ pub struct DecodeState {
     /// DecodeLoop 的私有字段，只有解码线程 `refresh_position()` 会写
     /// `position_ms`。切歌后到第一次 refresh 之间，UI 读到的是**上一首
     /// 被 clamp 到 dur 的旧值**（独占下窗口长达数百 ms~数秒），表现为
-    /// 「进度条跳末尾 + 立刻又切下一首」。照 WaveFlow 的
+    /// 「进度条跳末尾 + 立刻又切下一首」。这里要处理的是
     /// `current_position_ms()`：位置由 base + 输出端帧数**现算**，
     /// 重置时原子写 base/frames_at_base，UI 下一拍立刻读到 0。
     pub base_ms: AtomicU64,
@@ -117,7 +117,7 @@ impl DecodeState {
 
     /// 当前播放位置（毫秒）—— **读时现算**，不读缓存的 `position_ms`。
     ///
-    /// 照 WaveFlow 的 `current_position_ms()`：基准 + (输出端已播帧数 − 基准帧数)。
+    /// 按 `current_position_ms()`：基准 + (输出端已播帧数 − 基准帧数)。
     /// `frames_out` 是输出端（cpal 回调 / WASAPI 独占线程）真消费的帧数，
     /// 欠载静音不计数 —— 位置与耳朵听到的一致。
     ///
@@ -192,7 +192,7 @@ pub struct DecoderSpawn {
 /// 触发"听不到声音"提示。
 ///
 /// 但 position/duration/playing 本来就住在 `DecodeState` 的原子量里，
-/// 根本不需要引擎锁 —— 照 WaveFlow 的"输出端直接计数"原则直接读原子。
+/// 根本不需要引擎锁 —— 按"输出端直接计数"原则直接读原子。
 /// 这里在解码线程创建时发布一次 Arc，UI 读它完全无锁。
 static LIVE_STATE: std::sync::OnceLock<std::sync::RwLock<Option<Arc<DecodeState>>>> =
     std::sync::OnceLock::new();
@@ -315,7 +315,7 @@ pub fn spawn_decoder(
 
 /// 重采样：源采样率与设备不一致时用。
 ///
-/// 实现照搬 WaveFlow 的 `playback/resampler.rs`（项目规矩：音频引擎照它抄）：
+/// 实现结构：
 /// rubato 的 FFT 重采样器 + `FixedSync::Input`，交错 f32 直接进，
 /// 不经过 deinterleave/reinterleave。
 ///
@@ -746,7 +746,7 @@ impl DecodeLoop {
                 // 必须等它**真的播完**再置 playing=false —— 否则：
                 // ① 位置永远到不了 dur，前端"播完自动切歌"不触发；
                 // ② 用户听到的是"歌还没放完就停了"。
-                // G2：照 WaveFlow `TailDrain::still_playing` —— 用 queued
+                // G2：按 `TailDrain::still_playing` —— 用 queued
                 // 是否真的在减少判断「尾音还在播」，paused 期间不计 stall
                 // （用户暂停在末尾不该被判成播完），stall 上限 1.5s 防止
                 // 设备悄悄掉了就永远卡在这里；总 3s 兜底保留。
@@ -846,7 +846,7 @@ impl DecodeLoop {
     fn refresh_position(&mut self) {
         // 位置 = 基准 + (输出端累计帧数 − 本次基准起点时的帧数)
         //
-        // 照 WaveFlow 的 `decoded_position_ms`：输出线程每写一块就累加
+        // 按 `decoded_position_ms`：输出线程每写一块就累加
         // `frames_out`，这里只做减法。不用「已写入 − ring 剩余」反推，
         // 那种算法在 flush/欠载/ring 环绕时会算错，表现为进度条跳或卡。
         let out = self.flags.frames_out.load(Ordering::Acquire);
@@ -885,7 +885,7 @@ impl DecodeLoop {
 
     /// 把环形缓冲排空，并**等到真的空了**才返回。
     ///
-    /// 照 WaveFlow 的 `drain_ring_silent`：置 `drain_silent` 让输出线程在回调里
+    /// 按 `drain_ring_silent`：置 `drain_silent` 让输出线程在回调里
     /// 一次性 pop 干净并写静音，然后这边自旋等 `slots() == RING_CAPACITY`。
     ///
     /// 为什么必须同步等：异步丢（发个序号就返回）没法保证新样本不会被塞进
@@ -1412,13 +1412,13 @@ mod live_position_tests {
 
 #[cfg(test)]
 mod resampler_tests {
-    //! 重采样测试。结构照搬 WaveFlow 的 `playback/resampler/tests.rs`，
-    //! 并按本项目的场景补上 192k / 96k 等采样率。
+    //! 重采样测试矩阵：覆盖本项目实际用到的采样率组合，
+    //! 含 192k / 96k 等场景。
     //!
     //! 🔴 为什么要跑矩阵而不是只测 48k→192k：
     //! rubato 的 FFT 窗口长度由 (src, dst) 的最大公约数决定，
     //! 某些采样率组合下窗口会是好几个 chunk 长 ——
-    //! 那种情况下 `finish` 的补零次数不够就取不到尾巴（WaveFlow 踩过）。
+    //! 那种情况下 `finish` 的补零次数不够就取不到尾巴（这里踩过）。
     //! 只测一个组合发现不了这类问题。
     use super::Resampler;
 

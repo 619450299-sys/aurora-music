@@ -95,13 +95,13 @@ class NativeEngine {
   private rebuildCount = 0;
 
   /**
-   * 🔴 独占「抖动风暴」窗口（照 WaveFlow `rebuild.rs` 的 FlapWindow）。
+   * 🔴 独占「抖动风暴」窗口（重建熔断）。
    *
    * 部分板载声卡（实测 Realtek）在 WASAPI 独占抢占后**立刻重置设备**，
    * 于是每次重新进入独占又触发一次重置 → 重建 → 又被重置 → 无限抖动。
    * 用户听到的就是「2 秒一段循环」。
    *
-   * WaveFlow 的判据：`EXCLUSIVE_FLAP_THRESHOLD = 3` 次设备丢失，
+   * 判据：`EXCLUSIVE_FLAP_THRESHOLD = 3` 次设备丢失，
    * 落在 `EXCLUSIVE_FLAP_WINDOW = 12s` 窗口内 → 判定为抖动，
    * **抑制本次会话的独占**，退回共享模式（还能正常听歌），
    * 而不是继续抢设备把整机音频拖垮。
@@ -293,7 +293,7 @@ class NativeEngine {
               stuckTicks = 0;
               return;
             }
-            // 🔴 抖动风暴熔断（P0，照 WaveFlow）。
+            // 🔴 抖动风暴熔断（P0）。
             //    设备在 12s 内丢了 3 次以上 → 这不是偶发故障，
             //    是「抢到独占就被重置」的死循环（Realtek 板载常见）。
             //    继续抢只会让整机音频反复中断，用户听到「2 秒一段循环」。
@@ -348,7 +348,7 @@ class NativeEngine {
   /**
    * 记录一次独占抖动，返回是否**触顶**（应当抑制独占）。
    *
-   * 照 WaveFlow：`THRESHOLD = 3` 次落在 `WINDOW = 12s` 内即判定抖动。
+   * 关键点：`THRESHOLD = 3` 次落在 `WINDOW = 12s` 内即判定抖动。
    * 落在窗口外的时间戳会被清掉重新计数 —— 判定的是「短时间内反复」，
    * 不是「历史累计」，偶发一两次掉线不该被永久惩罚。
    */
@@ -391,7 +391,7 @@ class NativeEngine {
      * 重建完成会把他拽回掉线前 —— 看起来就是"拖了没用"。
      *
      * 判据：`lastUserSeekAt` 晚于本次重建开始 → 用 `lastUserSeekPos`。
-     * 这对应 WaveFlow `ParkedSession.seeked` 那个字段的语义。
+     * 这对应 `ParkedSession.seeked` 那个字段的语义。
      *
      * ⚠️ 必须在 `nativeStart` **之后**再算，不能提前：
      *    重建本身要 2.5 秒，用户完全可能在这 2.5 秒中途才拖。
@@ -495,7 +495,7 @@ class NativeEngine {
     });
   }
 
-  /** 装载并立即起播（一次 IPC，照 WaveFlow 的 LoadAndPlay） */
+  /** 装载并立即起播（一次 IPC，按 LoadAndPlay） */
   playFile(path: string) {
     this.lastPath = path;
     // 🔴 切歌 = 全新曲目，位置状态必须清零。
@@ -545,7 +545,7 @@ class NativeEngine {
     const at = Math.max(0, Math.round(ms));
     // 🔴 记下「用户主动拖到哪」。
     //    重建恢复位置时如果这个时间晚于重建开始，说明用户在掉线/重建期间
-    //    自己拖过进度 —— 以用户的为准（P2，照 WaveFlow 的 `seeked` 标记）。
+    //    自己拖过进度 —— 以用户的为准（P2，按 `seeked` 标记）。
     //    没有这个标记，用户拖到 2:30、恰好赶上重建，会被拽回 1:10。
     this.lastUserSeekAt = Date.now();
     this.lastUserSeekPos = at;

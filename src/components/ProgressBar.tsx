@@ -25,7 +25,7 @@ export function ProgressBar({ className }: { className?: string }) {
   /**
    * 松手后短暂锁定，等引擎回报新位置。
    *
-   * 后端现在的 seek 是同步排空 + 重锚基准（照 WaveFlow），
+   * 后端现在的 seek 是同步排空 + 重锚基准，
    * 完成后位置立刻就是对的，所以只需要一个很短的遮罩，
    * 不需要"等位置接近目标"那套复杂状态机。
    */

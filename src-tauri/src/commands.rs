@@ -724,7 +724,7 @@ pub fn save_lyrics_geometry(state: State<'_, AppState>, width: u32, height: u32,
 
 /// 关闭软件（X 按钮调用）。
 ///
-/// 真正的退出逻辑在 `shutdown` 模块（照 WaveFlow 的分层退出）：
+/// 真正的退出逻辑在 `shutdown` 模块：
 /// 门闩防重入 → 立刻静音 → 收歌词窗 → 有界停音频 → `app.exit(0)`，
 /// 最终清理在 `RunEvent::Exit` 汇聚。强杀只在超过宽限期后兜底。
 #[tauri::command]

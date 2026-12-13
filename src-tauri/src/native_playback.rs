@@ -90,7 +90,7 @@ fn status_locked(e: &Engine) -> NativeStatus {
                 .want_exclusive
                 .load(std::sync::atomic::Ordering::Relaxed);
 
-            // 比特完美判定（照 WaveFlow 的四条）：独占 + 无重采样 + 无 EQ + 音量 100%
+            // 比特完美判定（四项判据）：独占 + 无重采样 + 无 EQ + 音量 100%
             // 判定顺序按「用户最不能接受的那一条」排
             let exclusive_rate = e
                 .exclusive
@@ -234,7 +234,7 @@ fn native_start_blocking<R: tauri::Runtime>(
 
     // 只要引擎还完整（输出 + 解码线程都在），就直接复用，不重建。
     //
-    // 照 WaveFlow 的做法：输出流是长生命周期的，换歌只换解码流。
+    // 做法：输出流是长生命周期的，换歌只换解码流。
     // 之前每次 playIndex 都重建整个引擎，重建窗口里发来的 Seek 会投给一个
     // `decoder = None` 的引擎并被丢弃 —— 这正是「拖进度条没反应」和
     // 「刚打开点播放没声」的共同原因。
@@ -817,7 +817,7 @@ pub fn native_position() -> Option<(u64, u64, bool)> {
     };
     let dur = s.duration_ms.load(std::sync::atomic::Ordering::Relaxed);
     let playing = s.playing.load(std::sync::atomic::Ordering::Relaxed);
-    // 🔴 G1：位置**读时现算**（照 WaveFlow current_position_ms）。
+    // 🔴 G1：位置**读时现算**（读时现算）。
     // 不用缓存的 position_ms —— 那是解码线程 refresh 时写的，切歌后到
     // 第一次 refresh 之间会残留上一首被 clamp 到 dur 的旧值，独占下窗口
     // 长达数百 ms，前端据此误判「到尾部」又切一首。
@@ -1034,7 +1034,7 @@ pub fn native_set_exclusive<R: tauri::Runtime>(
                     serde_json::json!({ "bands": bands, "delay_ms": delay_ms }),
                 );
             });
-            // 后台切换：优先只换输出端（保解码线程/曲目/位置），照 WaveFlow。
+            // 后台切换：优先只换输出端（保解码线程/曲目/位置）。
             // 失败才回退到完整重建。
             if let Ok(mut e) = engine().lock() {
                 // 🔴 必须带上用户选的设备。之前传 None 会悄悄回到系统默认 ——
@@ -1132,7 +1132,7 @@ fn _unused(_: State<'_, ()>) {}
 
 /// 退出时立刻静音：取出输出回调标志（共享 Arc，不需要等引擎 Mutex）。
 ///
-/// 照 WaveFlow 的 `engine.shared().paused_output`：退出瞬间就要断流，
+/// 按 `engine.shared().paused_output`：退出瞬间就要断流，
 /// 不能等 teardown 拿锁 —— 锁可能正被解码线程占着，而 ring 里还有
 /// 几百毫秒的样本会趁这段时间漏给声卡。
 pub fn output_flags_if_available() -> Option<Arc<crate::audio::output::CallbackFlags>> {

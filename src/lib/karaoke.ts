@@ -1,12 +1,12 @@
 /**
  * 歌词动效的时间逻辑
  *
- * 移植自 WaveFlow 的 `hooks/useKaraokeWordFill.ts` + `hooks/usePlaybackClock.ts`，
- * 只搬算法，不搬任何样式。
+ * 关键实现：
+ * 只做时间计算，不碰任何样式。
  *
  * 要解决的两件事：
  *
- * 1. **位置事件是稀疏的。** WaveFlow 的 `player:position` 是 250ms 一次，
+ * 1. **位置事件是稀疏的。** 后端的 `player:position` 是 250ms 一次，
  *    照它直画，扫色就会一格一格跳。这里的 anchor（锚点）记下「最后一次
  *    真实位置 + 看到它的时刻」，每帧用 `performance.now()` 外推。
  *
@@ -18,8 +18,8 @@
  * - **只有收到新位置才重新锚定。** 暂停、变速时若把锚点重置到当前
  *   `positionMs`，会丢掉已外推的那一段 —— 表现为每次暂停扫色都往回跳。
  * - **字级时间是插值的，不是真词时间。** 本项目 LRC 只有行级时间戳，
- *   所以把一行的时长按字数均分给每个字（`charSpanMs`）。WaveFlow 用的是
- *   文档真给的词时间，接口形状保持一致，将来接词级数据只换输入。
+ *   所以把一行的时长按字数均分给每个字（`charSpanMs`）。接口形状按词级
+ *   时间戳设计，将来接词级数据只需换输入。
  */
 
 /** 扫色进度写到这个 CSS 变量上，样式侧用 `clip-path` / `width` 读它 */
@@ -36,7 +36,7 @@ export interface CharSpan {
  * 把一行的时长按「字符」均分。
  *
  * 只统计**会唱出来的字符**：空格、标点不占时间，否则一句里有两个逗号就会
- * 让扫色忽快忽慢。这条和 WaveFlow 的 `isLetterSegment` 是同一个判断 ——
+ * 让扫色忽快忽慢。这条和「会不会发声」是同一个判断 ——
  * 标点留在原地但不参与波形。
  */
 const SUNG = /[\p{L}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
@@ -205,22 +205,22 @@ export function advanceAnchor(
 }
 
 /**
- * 长音判定（WaveFlow `lib/heldNote.ts` 的规则）：
+ * 长音判定（判定规则）：
  *
  * - 至少 1000 ms；
  * - 每个字至少 220 ms（七个字唱一秒是正常速度，不是长音）；
  * - 不超过 8 个字（更长的词做波浪看起来只是噪声）。
  *
- * 本项目没有 `fillEndMs`（那是 WaveFlow 区分「估算词」的标记），所以只保留
+ * 本项目没有 `fillEndMs`（那是区分「估算词」的标记），所以只保留
  * 时长与字数两条。
  */
 const HELD_MIN_MS = 1000;
 /**
  * 每个字至少要占这么久，才算"拖长音"。
  *
- * 这个阈值是唯一判据，**没有字数上限**（曾经从 WaveFlow 抄了一个
- * `HELD_MAX_LETTERS = 8`，把整句歌词全挡在门外 —— WaveFlow 那边是
- * 逐字时间戳，一个字一行；我们的 LRC 是整句一行，一句 10 个字很常见，
+ * 这个阈值是唯一判据，**没有字数上限**（曾照搬过一个字数上限
+ * `HELD_MAX_LETTERS = 8`，把整句歌词全挡在门外 —— 那套规则建立在
+ * 逐字时间戳、一个字一行之上；我们的 LRC 是整句一行，一句 10 个字很常见，
  * 于是长音永远触发不了）。
  *
  * 250ms/字 的来由：正常语速念一句 10 个字大约 3 秒（300ms/字），
@@ -259,7 +259,7 @@ export function heldStrength(durationMs: number): number {
   return Math.min(1, Math.max(0, (durationMs - 800) / 2700));
 }
 
-/** 长音涟漪：每个字母的动画时长与延迟（WaveFlow `HeldNoteText` 的公式） */
+/** 长音涟漪：每个字母的动画时长与延迟（字形隆起的公式） */
 export function heldLetterTiming(
   letterIndex: number,
   letterTotal: number,

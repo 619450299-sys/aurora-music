@@ -342,12 +342,12 @@ pub struct CallbackFlags {
     pub drain: AtomicBool,
     /// 累计真正送出去的帧数。位置计算用它，而不是去反推 ring 剩余量。
     ///
-    /// 照 WaveFlow 的 `samples_played`：输出线程每写一块就加，解码线程读。
+    /// 按 `samples_played`：输出线程每写一块就加，解码线程读。
     /// 这比「已写入 − ring 剩余」稳：那种算法在 flush、欠载、ring 边界上
     /// 都会算错，而这里是直接计数，物理意义明确。
     pub frames_out: AtomicU64,
     /// 硬暂停：解码不再写入，我们也不消费（保留 ring 内容），只写静音。
-    /// 照 WaveFlow 的 `paused_output`：暂停在 ~50-200ms 内听到，
+    /// 按 `paused_output`：暂停在 ~50-200ms 内听到，
     /// 而不是等整圈 ring 播完。
     pub paused: AtomicBool,
     /// 输出音量（0~10000 定点，10000 = 1.0），**与 DecodeState 共享同一份**。

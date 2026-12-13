@@ -1,6 +1,6 @@
-//! 退出流程（照 WaveFlow 的 `startup/{events,tray}.rs`）。
+//! 退出流程。
 //!
-//! WaveFlow 的做法是**把"想退出"和"真退出"分开**：
+//! 做法是**把"想退出"和"真退出"分开**：
 //!
 //! 1. `QuitGate`（一个 AtomicBool）是所有退出入口的唯一真相源。
 //!    X 按钮 / 托盘 Quit / 任务管理器关窗 / 看门狗，谁先到谁把它置位，
@@ -9,17 +9,16 @@
 //!    那才是所有退出方式（含托盘 Quit，它根本不碰窗口）的**唯一汇聚点**。
 //!    `std::process::exit` 恰好相反：它不跑任何 RunEvent、不跑析构。
 //! 3. 清理分两层，且**先静音**：退出瞬间把 `paused` 置位，输出回调立刻
-//!    写静音，避免 ring 里几百毫秒的残余样本在 teardown 期间漏出去
-//!    （WaveFlow 的 `paused_output.store(true)` 同一个动作）。
+//!    写静音，避免 ring 里几百毫秒的残余样本在 teardown 期间漏出去。
 //!    然后才发 `AudioCmd::Shutdown`、停 cpal 流。
-//! 4. 清理是**有界的**（WaveFlow 的 `shut_down_and_flush(2s)`）：
+//! 4. 清理是**有界的**：
 //!    拿不到引擎锁就放弃，绝不无限等 —— 但绝不因此提前 `process::exit`。
 //!    只有"已经请求退出、过了宽限期还没走掉"才强杀兜底。
 //!
 //! 本项目的额外历史背景：`lyrics` 窗口在 `tauri.conf` 里 `visible:false`，
 //! 从启动就存在。主窗关掉后它仍在 → Tauri 认为"还有窗口"就不结束事件
-//! 循环，界面没了、歌还在放、进程留着（2026-12-11 用户报告）。WaveFlow
-//! 的歌词窗是运行时创建/销毁的，没有这个坑；我们必须在退出时显式
+//! 循环，界面没了、歌还在放、进程留着（2026-12-11 用户报告）。
+//! 若歌词窗是运行时创建/销毁的，就没有这个坑；我们必须在退出时显式
 //! `destroy()` 它。
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,7 +43,7 @@ fn log(msg: &str) {
 }
 
 /// Step 1 — 立刻静音，不等锁、不阻塞。
-/// 对应 WaveFlow 在 `Destroyed` / `RunEvent::Exit` 里做的
+/// 退出路径里做的
 /// `engine.shared().paused_output.store(true, Ordering::Release)`。
 pub fn silence_immediately() {
     // flags 是 Arc<CallbackFlags>，取它不需要引擎 Mutex。
@@ -68,7 +67,7 @@ pub fn destroy_lyrics_window(app: &AppHandle) {
 }
 
 /// Step 3 — 尽力停音频。有界：只 try_lock，拿不到就放弃。
-/// 对应 WaveFlow 的 `shut_down_and_flush(2s)` —— 它们等解码线程最多 2 秒，
+/// 对应的动作 —— 它们等解码线程最多 2 秒，
 /// 我们这里更保守（不阻塞 webview 命令线程），交给进程退出带走线程。
 pub fn stop_audio_best_effort() {
     crate::native_playback::shutdown_best_effort();
@@ -76,7 +75,7 @@ pub fn stop_audio_best_effort() {
 
 /// 请求优雅退出。所有入口（命令 / 窗口事件 / 看门狗）都走这里。
 ///
-/// 🔴 WaveFlow 的关键顺序：先 arm 门闩 → 做能做的清理 → `app.exit(0)`。
+/// 🔴 关键顺序：先 arm 门闩 → 做能做的清理 → `app.exit(0)`。
 /// `app.exit` 才能让 Tauri 走 `RunEvent::Exit`，那里有最终清理。
 /// 强杀兜底单独放在 `arm_watchdog`，且只在宽限期后用。
 pub fn request_quit(app: &AppHandle, reason: &str) {
@@ -116,7 +115,7 @@ pub fn arm_watchdog(app: &AppHandle) {
         });
 }
 
-/// `RunEvent::Exit` 的最终清理。WaveFlow 把它作为唯一汇聚点：
+/// `RunEvent::Exit` 的最终清理，作为唯一汇聚点：
 /// 无论 X 按钮、托盘 Quit 还是会话注销，都会走到这里。
 ///
 /// 这里**不再调 request_quit**（门闩可能不是从这里 arm 的，比如系统

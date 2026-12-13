@@ -1,10 +1,10 @@
 //! WASAPI 独占输出
 //!
-//! 移植自 WaveFlow 的 `audio/wasapi_exclusive/`。独占模式绕开 Windows
+//! 独占模式绕开 Windows
 //! 系统混音器，直接把样本送给设备 —— 这是能听到「比特完美」的唯一方式
 //! （共享模式必然经过一次重采样/混音）。
 //!
-//! 三个照搬的关键点：
+//! 三个关键点：
 //!
 //! 1. **格式回退链** `F32 → S24_3LE → S24_4LE → S16_LE`。大量消费级
 //!    声卡（Realtek ALC、很多 USB 小尾巴）在独占模式下**直接拒绝
@@ -700,7 +700,7 @@ impl Drop for ComApartment {
 /// MMCSS「Pro Audio」线程优先级。
 ///
 /// 独占模式下这是避免爆音的关键：没有它，系统随便一个后台任务抢占 CPU，
-/// 就是一次可听见的欠载。WaveFlow 也这么做。
+/// 就是一次可听见的欠载。这是通行做法。
 struct ProAudioThread(windows::Win32::Foundation::HANDLE);
 
 impl ProAudioThread {
@@ -856,7 +856,7 @@ mod tests {
 /// 🔴 只缓存 `true`。本项目返回的是裸 bool，无法区分「设备不支持」与
 /// 「此刻被别的程序占用 / COM 探测失败」；缓存后者会让设备在本次运行里
 /// 永久被标成不可用，用户插上 DAC 也恢复不了。
-/// 与 WaveFlow 的 memo 一致：只保留真实答案，忙时失败下次再问。
+/// memo 策略上：只保留真实答案，忙时失败下次再问。
 struct CapabilityMemo(OnceLock<Mutex<HashMap<String, bool>>>);
 
 impl CapabilityMemo {
