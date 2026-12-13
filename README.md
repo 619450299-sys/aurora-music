@@ -140,3 +140,8 @@ npm run preview:build && npm run preview:serve   # http://localhost:4180/preview
 - `cache/songs`、`cache/lyrics` 网络导入缓存
 
 首次启动会自动接管旧版 `%APPDATA%\PersonalMusicPlayer\music_data.json` 的歌单。
+
+## 许可证
+
+[GPL-3.0](LICENSE)。可自由使用、修改、分发；基于本项目的衍生作品必须以同样的
+GPL-3.0 协议开源。
