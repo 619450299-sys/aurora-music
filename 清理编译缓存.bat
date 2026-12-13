@@ -1,115 +1,104 @@
 @echo off
-chcp 65001 >nul 2>&1
+chcp 936 >nul 2>&1
 setlocal enabledelayedexpansion
-title Aurora Music - æ¸…ç†ç¼–è¯‘ç¼“å­˜
+title Aurora Music - ÇåÀí±àÒë»º´æ
 
-set "ROOT=%~dp0"
-set "TGT=%ROOT%src-tauri\target"
+set "TGT=%~dp0src-tauri\target"
+if not exist "%TGT%" goto notfound
 
-if not exist "%TGT%" (
-    echo.
-    echo   æ²¡æœ‰æ‰¾åˆ° target ç›®å½•ï¼Œè¯´æ˜Žè¿˜æ²¡ç¼–è¯‘è¿‡ã€‚
-    echo   è·¯å¾„ï¼š%TGT%
-    echo.
-    pause
-    exit /b 0
-)
-
-call :show_size "æ¸…ç†å‰"
-
-echo   è¯·é€‰æ‹©è¦æ¸…ç†çš„å±‚çº§ï¼š
+call :size
 echo.
-echo     1  åªæ¸…å­¤å„¿å½’æ¡£        ^(é»˜è®¤ï¼Œæœ€å®‰å…¨^)
-echo     2  å­¤å„¿å½’æ¡£ + PDB ç¬¦å·
-echo     3  å­¤å„¿å½’æ¡£ + PDB + å¢žé‡ç¼“å­˜
-echo     4  æ¸…ç©ºæ•´ä¸ª target      ^(cargo clean^)
-echo     0  é€€å‡º
+echo   1 = Ö»Çå¹Â¶ù¹éµµ  - Ä¬ÈÏ£¬×î°²È«
+echo   2 = ¹Â¶ù + PDB µ÷ÊÔ·ûºÅ
+echo   3 = ¹Â¶ù + PDB + ÔöÁ¿»º´æ
+echo   4 = Çå¿ÕÕû¸ö target  - cargo clean
+echo   0 = ÍË³ö
 echo.
 
 set "PICK=%~1"
 if "%PICK%"=="" (
-    choice /c 12340 /n /t 5 /d 1 /m "   5 ç§’å†…æœªé€‰æ‹©åˆ™æ‰§è¡Œ 1ï¼š"
+    choice /c 12340 /n /t 5 /d 1 /m "  5 ÃëÄÚ²»Ñ¡ÔòÖ´ÐÐ 1: "
     set "PICK=!errorlevel!"
 ) else (
-    echo   å·²æŒ‡å®šï¼š%PICK%
+    echo   Zhiding: %PICK%
 )
 
-if "%PICK%"=="5" goto :quit
-if "%PICK%"=="0" goto :quit
-if "%PICK%"=="4" goto :lvl4
-if "%PICK%"=="3" goto :lvl3
-if "%PICK%"=="2" goto :lvl2
-if "%PICK%"=="1" goto :lvl1
-goto :quit
+if "%PICK%"=="5" goto quit
+if "%PICK%"=="0" goto quit
+if "%PICK%"=="4" goto lvl4
+if "%PICK%"=="3" goto lvl3
+if "%PICK%"=="2" goto lvl2
+if "%PICK%"=="1" goto lvl1
+goto quit
 
 :lvl4
 echo.
-echo   [4] æ­£åœ¨æ¸…ç©ºæ•´ä¸ª target ...
-if exist "%TGT%" rd /s /q "%TGT%" 2>nul
+echo   [4] ÕýÔÚÇå¿ÕÕû¸ö target ...
+rd /s /q "%TGT%" 2>nul
 if exist "%TGT%" (
-    echo   !! æ¸…ç©ºå¤±è´¥ï¼Œå¤šåŠæ˜¯ tauri dev / cargo æ­£åœ¨è¿è¡Œï¼Œå…ˆå…³æŽ‰å†è¯•
-    goto :done
+    echo   Ê§°Ü: ÏÈ¹Øµô tauri dev / cargo ÔÙÊÔ
+    goto done
 )
-echo   å®Œæˆï¼šæ•´ä¸ª target å·²åˆ é™¤ï¼Œä¸‹æ¬¡ç¼–è¯‘éœ€è¦ 5-10 åˆ†é’Ÿ
-goto :done
+echo   Íê³É: target ÒÑÉ¾³ý, ÏÂ´Î±àÒëÐè 5-10 ·ÖÖÓ
+goto done
 
 :lvl3
-call :clean_incremental
-:lvl2
-call :clean_pdb
-:lvl1
-call :clean_tmp
-goto :done
-
-:clean_tmp
-set "N=0"
-for %%p in ("%TGT%\debug\deps" "%TGT%\release\deps" "%TGT%\debug" "%TGT%\release") do (
-    if exist "%%~p" (
-        for /d %%d in ("%%~p\.tmp*.temp-archive") do (
-            if exist "%%~d" (
-                rd /s /q "%%~d" 2>nul
-                if not exist "%%~d" set /a N+=1
-            )
-        )
+if exist "%TGT%\debug\incremental" (
+    rd /s /q "%TGT%\debug\incremental" 2>nul
+    if exist "%TGT%\debug\incremental" (
+        echo   [3] ÔöÁ¿»º´æ: É¾³ýÊ§°Ü, ÎÄ¼þ±»Õ¼ÓÃ
+    ) else (
+        echo   [3] ÔöÁ¿»º´æ: ÒÑÇå¿Õ
     )
+) else (
+    echo   [3] ÔöÁ¿»º´æ: ±¾À´¾Í²»´æÔÚ
 )
-echo.
-echo   [1] å­¤å„¿ä¸´æ—¶å½’æ¡£ï¼šå·²åˆ é™¤ !N! ä¸ª
-exit /b 0
 
-:clean_pdb
+:lvl2
 set "P=0"
-for /r "%TGT%" %%f in (*.pdb) do (
-    if exist "%%~f" (
+if exist "%TGT%\debug" (
+    for /r "%TGT%\debug" %%f in (*.pdb) do (
         del /q "%%~f" 2>nul
         if not exist "%%~f" set /a P+=1
     )
 )
-echo   [2] è°ƒè¯•ç¬¦å· .pdb ï¼šå·²åˆ é™¤ !P! ä¸ª
-echo       æ³¨æ„ï¼šæ–­ç‚¹å°†åªèƒ½å®šä½åˆ°å‡½æ•°çº§ï¼Œé‡æ–°ç¼–è¯‘åŽè‡ªåŠ¨æ¢å¤
-exit /b 0
-
-:clean_incremental
-if exist "%TGT%\debug\incremental" (
-    rd /s /q "%TGT%\debug\incremental" 2>nul
-    if exist "%TGT%\debug\incremental" (
-        echo   [3] å¢žé‡ç¼“å­˜ï¼šåˆ é™¤å¤±è´¥ï¼ˆæ–‡ä»¶è¢«å ç”¨ï¼‰
-    ) else (
-        echo   [3] å¢žé‡ç¼“å­˜ï¼šå·²æ¸…ç©ºï¼Œä¸‹æ¬¡ç¼–è¯‘ä¼šé‡å»º
+if exist "%TGT%\release" (
+    for /r "%TGT%\release" %%f in (*.pdb) do (
+        del /q "%%~f" 2>nul
+        if not exist "%%~f" set /a P+=1
     )
-) else (
-    echo   [3] å¢žé‡ç¼“å­˜ï¼šæœ¬æ¥å°±ä¸å­˜åœ¨
 )
-exit /b 0
+echo   [2] PDB µ÷ÊÔ·ûºÅ: É¾³ý !P! ¸ö
 
-:show_size
+:lvl1
+set "N=0"
+if exist "%TGT%\debug\deps" (
+    for /d %%d in ("%TGT%\debug\deps\.tmp*.temp-archive") do (
+        if exist "%%~d" (
+            rd /s /q "%%~d" 2>nul
+            if not exist "%%~d" set /a N+=1
+        )
+    )
+)
+if exist "%TGT%\release\deps" (
+    for /d %%d in ("%TGT%\release\deps\.tmp*.temp-archive") do (
+        if exist "%%~d" (
+            rd /s /q "%%~d" 2>nul
+            if not exist "%%~d" set /a N+=1
+        )
+    )
+)
+echo   [1] ¹Â¶ùÁÙÊ±¹éµµ: É¾³ý !N! ¸ö
+goto done
+
+:size
 echo.
 echo   ============================================
-echo    Aurora Music ç¼–è¯‘ç¼“å­˜æ¸…ç†
+echo    Aurora Music  ±àÒë»º´æÇåÀí
 echo   ============================================
-for %%d in ("%TGT%" "%TGT%\debug" "%TGT%\release") do (
-    if exist "%%~d" call :gb "%%~d"
-)
+if exist "%TGT%" call :gb "%TGT%" target
+if exist "%TGT%\debug" call :gb "%TGT%\debug" debug
+if exist "%TGT%\release" call :gb "%TGT%\release" release
 echo.
 exit /b 0
 
@@ -117,20 +106,23 @@ exit /b 0
 set "VAL=0"
 for /f %%a in ('powershell -NoProfile -Command "[math]::Round((Get-ChildItem -LiteralPath '%~1' -Recurse -Force -EA SilentlyContinue ^| Measure-Object Length -Sum).Sum/1GB,2)"') do set "VAL=%%a"
 if "%VAL%"=="" set "VAL=0"
-echo    %~nx1  ...  %VAL% GB
+echo    %2 = %VAL% GB
 exit /b 0
 
 :done
 echo.
-call :show_size "æ¸…ç†åŽ"
-echo   å®Œæˆã€‚æºç ã€release ç›®å½•é‡Œçš„ exeã€.git å‡æœªæ”¹åŠ¨ã€‚
+call :size
+echo   Íê³É. Ô´Âë / release ÀïµÄ exe / .git ¾ùÎ´¸Ä¶¯.
 echo.
-pause
-exit /b 0
+
+goto quit
+
+:notfound
+echo   %TGT%
+echo   Ã»ÓÐÕÒµ½ target Ä¿Â¼, ËµÃ÷»¹Ã»±àÒë¹ý.
+echo.
 
 :quit
-echo.
-echo   å·²å–æ¶ˆï¼Œä»€ä¹ˆä¹Ÿæ²¡åŠ¨ã€‚
-echo.
-pause
+echo   °´ÈÎÒâ¼ü¼ÌÐø...
+pause >nul
 exit /b 0
