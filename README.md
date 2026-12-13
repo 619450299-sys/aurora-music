@@ -78,19 +78,24 @@
 ## 目录
 
 ```
-src/                  前端
-  lib/audio.ts        Web Audio 播放引擎（EQ / 效果链 / 频谱 / 位置时钟）
-  lib/api.ts          Rust 命令的类型化封装
-  store/              zustand：库、播放器、设置、提示
-  components/         界面（NowPlaying / Lyrics / Queue / Visualizer / 对话框…）
-  LyricsWindow.tsx    桌面歌词（独立窗口，透明置顶）
+src/                    前端
+  lib/native.ts         Rust 引擎封装：位置 / 频谱 / 独占状态事件、抖动熔断
+  lib/api.ts            Rust 命令的类型化封装
+  lib/karaoke.ts        逐字扫色与长音判定
+  lib/audio.ts          Web Audio 引擎（浏览器预览模式用，桌面版走 Rust 引擎）
+  store/                zustand：库、播放器、设置、提示
+  components/           界面（NowPlaying / Lyrics / Queue / Visualizer / 对话框…）
+  LyricsWindow.tsx      桌面歌词（独立窗口，透明置顶）
 src-tauri/src/
-  state.rs            Song/Playlist 模型 + 原子落盘 + 旧版数据迁移
-  audio_meta.rs       MP3/FLAC/WAV/OGG/MP4 时长解析（读文件头，零依赖）
-  lrc.rs              LRC / SRT 解析（UTF-8 / GBK 自动识别，支持 offset）
-  media.rs            media:// 协议：Range 分段 + CORS，供 <audio> 与 Web Audio 使用
-  download.rs         网易云 / 酷狗 / QQ 链接解析与下载（进度事件回推）
-  commands.rs         全部命令 + 后台线程调度
+  audio/                解码 → ring → 输出；EQ / 动态链 / 频谱 / WASAPI 独占
+  native_playback.rs    Rust 播放引擎：装载、起播、seek、排空、位置现算
+  state.rs              Song/Playlist 模型 + 原子落盘 + 旧版数据迁移
+  audio_meta.rs         MP3/FLAC/WAV/OGG/MP4 时长解析（读文件头，零依赖）
+  lrc.rs                LRC / SRT 解析（UTF-8 / GBK 自动识别，支持 offset）
+  media.rs              media:// 协议：Range 分段 + CORS
+  download/             网络导入：平台 adapter + 任务队列 + 标签回写
+  commands.rs           全部命令 + 后台线程调度
+  shutdown.rs           退出流程（门闩 + 有界清理）
 ```
 
 ## 开发
