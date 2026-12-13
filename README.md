@@ -22,12 +22,15 @@
 
 不想装 Rust / Node 环境的话，直接取现成安装包：
 
-| 版本 | 说明 |
-|---|---|
-| 安装版 | 装进系统，带开始菜单与卸载项 |
-| 便携版 | 免安装，解压即用，不写注册表 |
+| 版本 | 大小 | 下载 |
+|---|---|---|
+| **安装版** | 3.3 MB | [Aurora-Music-2.0.0-Setup.exe](https://github.com/619450299-sys/aurora-music/releases/latest/download/Aurora-Music-2.0.0-Setup.exe) |
+| **便携版** | 8.9 MB | [Aurora-Music-2.0.0-Portable.exe](https://github.com/619450299-sys/aurora-music/releases/latest/download/Aurora-Music-2.0.0-Portable.exe) |
 
-→ [Releases 页面](https://github.com/619450299-sys/aurora-music/releases)
+- 安装版：装进系统，带开始菜单与卸载项
+- 便携版：免安装，解压即用，不写注册表
+
+全部版本见 [Releases](https://github.com/619450299-sys/aurora-music/releases)。
 
 ## 目录
 
