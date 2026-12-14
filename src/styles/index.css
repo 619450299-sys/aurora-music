@@ -26,10 +26,202 @@
 
   --hue-a: 250;
   --hue-b: 214;
+  /* 极光色团饱和度（0 = 黑白灰）。原先写死在 AmbientBackground 的 hsl() 里，
+     现在走变量，让 mono 主题能把它归零。 */
+  --blob-sat: 90;
+  /* 按哈希生成的封面/头像/光晕的饱和度倍率（1 = 彩色，0 = 灰阶）。
+     用于 AlbumArt / Avatar / NowPlaying 里 hsl() 的饱和度部分。 */
+  --hue-sat: 1;
 
   /* 歌词扫色用的两个端点（background-clip:text 一层字方案） */
   --lyric-sung: var(--accent-deep);          /* 已唱：深紫 */
   --lyric-base: rgba(139, 144, 162, 0.4);    /* 未唱：浅灰（= ink-3/40） */
+}
+
+/* ================================================================== 黑白灰主题
+   结构 / 毛玻璃 / 渐变层**全部不变**，只把颜色换成灰阶。
+   由 `applyAccent("mono")` 给 <html> 打上 data-accent="mono" 触发。
+   原则：
+   - 只覆盖「颜色令牌」和「写死的彩色渐变/阴影」；
+   - 不动任何布局、圆角、模糊、动画；
+   - 其他主题完全不受影响（选择器限定在 [data-accent="mono"] 下）。 */
+[data-accent="mono"] {
+  /* 2026-12-14 整体加深两档：#e4e4e4 → #c9c9c9 → #b0b0b0 画布（用户两次反馈偏浅） */
+  --canvas: #b0b0b0;
+  --panel: #d6d6d6;
+  --glass: rgba(255, 255, 255, 0.6);
+  --glass-strong: rgba(255, 255, 255, 0.82);
+  --glass-line: rgba(255, 255, 255, 0.86);
+  --line: rgba(0, 0, 0, 0.26);
+  --line-strong: rgba(0, 0, 0, 0.42);
+
+  --ink: #050505;
+  --ink-2: #2b2b2b;
+  --ink-3: #4a4a4a;
+
+  /* accent 的主值由 JS 设置（#0a0a0a），这里补上 JS 不管的几个 */
+  --accent-2: #5c5c5c;
+  --lyric-sung: var(--accent-deep);
+  --lyric-base: rgba(70, 70, 70, 0.5);
+
+  /* 按哈希生成的封面 / 头像 / 光晕全部去饱和度 → 黑白灰渐变 */
+  --hue-sat: 0;
+}
+
+/* 画布：原来的淡紫四层渐变 → 同结构的灰阶四层渐变（整体加深两档） */
+[data-accent="mono"] .aurora-canvas {
+  background:
+    radial-gradient(80% 55% at 12% -8%, #eaeaea 0%, rgba(234, 234, 234, 0) 55%),
+    radial-gradient(70% 60% at 92% 4%, #b4b4b4 0%, rgba(180, 180, 180, 0) 50%),
+    radial-gradient(90% 60% at 46% 104%, #8c8c8c 0%, rgba(140, 140, 140, 0) 62%),
+    linear-gradient(162deg, #c8c8c8 0%, #b2b2b2 42%, #989898 100%);
+}
+
+/* 玻璃层：白玻璃本身已经无色，只需把阴影里的蓝色调成中性黑 */
+[data-accent="mono"] .glass {
+  box-shadow:
+    0 28px 60px -34px rgba(0, 0, 0, 0.55),
+    0 2px 10px -6px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+[data-accent="mono"] .glass-soft {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+[data-accent="mono"] .glass-deep {
+  background: linear-gradient(150deg, #b4b4b4 0%, #a0a0a0 52%, #8a8a8a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    0 30px 70px -38px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+/* 各处写死的「蓝紫阴影 / 紫色淡底」→ 中性灰 */
+[data-accent="mono"] .icon-btn[data-active="true"] {
+  box-shadow: 0 8px 18px -12px rgba(0, 0, 0, 0.55);
+}
+[data-accent="mono"] .scroll-thin::-webkit-scrollbar-thumb,
+[data-accent="mono"] .dialog-scroll::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.22);
+  background-clip: padding-box;
+}
+[data-accent="mono"] .scroll-thin::-webkit-scrollbar-thumb:hover,
+[data-accent="mono"] .dialog-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.38);
+  background-clip: padding-box;
+}
+/* 滑块：轨道和光晕里的蓝紫 → 中性灰 */
+[data-accent="mono"] input[type="range"].slider::-webkit-slider-runnable-track {
+  background: var(--range-track, rgba(0, 0, 0, 0.18));
+}
+[data-accent="mono"] input[type="range"].slider::-webkit-slider-thumb {
+  box-shadow: 0 3px 8px -2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+/* ================================================================== 暖纸主题
+   暖米黄画布 + 焦糖棕强调。和 mono 一样是「整套表面」的组合色：
+   画布渐变 / 文字 / 边线 / 玻璃阴影都换成暖调。结构和毛玻璃完全不变。 */
+[data-accent="warm"] {
+  --canvas: #d8cdb8;
+  --panel: #e8dfcc;
+  --line: rgba(90, 70, 45, 0.24);
+  --line-strong: rgba(90, 70, 45, 0.4);
+  --ink: #241a0e;
+  --ink-2: #57452f;
+  --ink-3: #7d6a50;
+  --accent-2: #c08a4a;
+  --lyric-base: rgba(125, 106, 80, 0.42);
+}
+[data-accent="warm"] .aurora-canvas {
+  background:
+    radial-gradient(80% 55% at 12% -8%, #fbf5e8 0%, rgba(251, 245, 232, 0) 55%),
+    radial-gradient(70% 60% at 92% 4%, #e2d3b6 0%, rgba(226, 211, 182, 0) 50%),
+    radial-gradient(90% 60% at 46% 104%, #c4ad8a 0%, rgba(196, 173, 138, 0) 62%),
+    linear-gradient(162deg, #efe6d2 0%, #dccfb4 42%, #c4b190 100%);
+}
+[data-accent="warm"] .glass {
+  box-shadow:
+    0 28px 60px -34px rgba(70, 50, 25, 0.45),
+    0 2px 10px -6px rgba(70, 50, 25, 0.22),
+    inset 0 1px 0 rgba(255, 252, 245, 0.9);
+}
+[data-accent="warm"] .glass-deep {
+  background: linear-gradient(150deg, #d0c0a4 0%, #bda98a 52%, #a89070 100%);
+  border: 1px solid rgba(255, 252, 245, 0.55);
+  box-shadow:
+    0 30px 70px -38px rgba(60, 42, 20, 0.55),
+    inset 0 1px 0 rgba(255, 252, 245, 0.7);
+}
+[data-accent="warm"] .icon-btn[data-active="true"] {
+  box-shadow: 0 8px 18px -12px rgba(70, 50, 25, 0.55);
+}
+[data-accent="warm"] .scroll-thin::-webkit-scrollbar-thumb,
+[data-accent="warm"] .dialog-scroll::-webkit-scrollbar-thumb {
+  background: rgba(90, 70, 45, 0.25);
+  background-clip: padding-box;
+}
+[data-accent="warm"] .scroll-thin::-webkit-scrollbar-thumb:hover,
+[data-accent="warm"] .dialog-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(163, 103, 46, 0.5);
+  background-clip: padding-box;
+}
+[data-accent="warm"] input[type="range"].slider::-webkit-slider-runnable-track {
+  background: var(--range-track, rgba(90, 70, 45, 0.2));
+}
+[data-accent="warm"] input[type="range"].slider::-webkit-slider-thumb {
+  box-shadow: 0 3px 8px -2px rgba(70, 50, 25, 0.4), 0 0 0 1px rgba(163, 103, 46, 0.2);
+}
+
+/* ================================================================== 雾蓝主题
+   冷灰蓝画布 + 靛青强调。安静克制的莫兰迪蓝调。 */
+[data-accent="slate"] {
+  --canvas: #b8c2d0;
+  --panel: #d3dae4;
+  --line: rgba(40, 55, 85, 0.24);
+  --line-strong: rgba(40, 55, 85, 0.4);
+  --ink: #111c2c;
+  --ink-2: #34465e;
+  --ink-3: #566880;
+  --accent-2: #6d8ab8;
+  --lyric-base: rgba(86, 104, 128, 0.42);
+}
+[data-accent="slate"] .aurora-canvas {
+  background:
+    radial-gradient(80% 55% at 12% -8%, #e9eef6 0%, rgba(233, 238, 246, 0) 55%),
+    radial-gradient(70% 60% at 92% 4%, #c2cddd 0%, rgba(194, 205, 221, 0) 50%),
+    radial-gradient(90% 60% at 46% 104%, #98a8c0 0%, rgba(152, 168, 192, 0) 62%),
+    linear-gradient(162deg, #dae2ec 0%, #c0cbdc 42%, #a2b2c8 100%);
+}
+[data-accent="slate"] .glass {
+  box-shadow:
+    0 28px 60px -34px rgba(25, 40, 70, 0.5),
+    0 2px 10px -6px rgba(25, 40, 70, 0.25),
+    inset 0 1px 0 rgba(248, 251, 255, 0.9);
+}
+[data-accent="slate"] .glass-deep {
+  background: linear-gradient(150deg, #b2bfd2 0%, #9baabe 52%, #8496ae 100%);
+  border: 1px solid rgba(248, 251, 255, 0.55);
+  box-shadow:
+    0 30px 70px -38px rgba(20, 34, 60, 0.58),
+    inset 0 1px 0 rgba(248, 251, 255, 0.7);
+}
+[data-accent="slate"] .icon-btn[data-active="true"] {
+  box-shadow: 0 8px 18px -12px rgba(25, 40, 70, 0.55);
+}
+[data-accent="slate"] .scroll-thin::-webkit-scrollbar-thumb,
+[data-accent="slate"] .dialog-scroll::-webkit-scrollbar-thumb {
+  background: rgba(40, 55, 85, 0.25);
+  background-clip: padding-box;
+}
+[data-accent="slate"] .scroll-thin::-webkit-scrollbar-thumb:hover,
+[data-accent="slate"] .dialog-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(59, 91, 140, 0.5);
+  background-clip: padding-box;
+}
+[data-accent="slate"] input[type="range"].slider::-webkit-slider-runnable-track {
+  background: var(--range-track, rgba(40, 55, 85, 0.2));
+}
+[data-accent="slate"] input[type="range"].slider::-webkit-slider-thumb {
+  box-shadow: 0 3px 8px -2px rgba(25, 40, 70, 0.4), 0 0 0 1px rgba(59, 91, 140, 0.2);
 }
 
 * {
@@ -517,6 +709,29 @@ input[type="range"].slider:active::-webkit-slider-thumb {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* ------------------------------------------------------------------ 歌词窗状态点呼吸灯
+   DESKTOP LYRIC 前的圆点：播放中做渐隐渐显呼吸（透明度 + 轻微缩放 + 光晕扩散）。
+   颜色固定红色（不随主题变色）；光晕用 `currentColor`（行内把 color 设成同色系半透明）。
+   播放中与「待播放」都加这个类 → 一直呼吸。 */
+@keyframes lyric-dot-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.82);
+    box-shadow: 0 0 1px currentColor;
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+    box-shadow: 0 0 10px currentColor;
+  }
+}
+.lyric-dot-breathe {
+  /* 呼吸周期 3.6s（原 2.2s）：慢一点更接近「呼吸」而不是「闪」 */
+  animation: lyric-dot-breathe 3.6s ease-in-out infinite;
+  will-change: opacity, transform;
 }
 
 @media (prefers-reduced-motion: reduce) {

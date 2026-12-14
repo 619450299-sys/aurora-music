@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 
 interface StyleState {
   accent: string;
-  scheme: "aurora" | "mist" | "cocoa" | "gold" | "ocean" | "lime";
+  scheme: "aurora" | "mist" | "clay" | "gold" | "ocean" | "lime" | "rose" | "moss";
   fontSize: number;
   opacity: number;
 }
@@ -28,7 +28,7 @@ interface StyleState {
  *    没唱的整句容易糊成一片。提亮后仍明显弱于已唱的高亮色，
  *    层次还在，但读得清了。改这个值前想清楚：再高就分不出唱没唱了。
  */
-function lyricPalette(scheme: StyleState["scheme"], pct: number) {
+function lyricPalette(scheme: string, pct: number) {
   switch (scheme) {
     case "mist":
       // 雾霭：冷灰蓝玻璃，白字偏冷，安静不抢戏
@@ -44,33 +44,39 @@ function lyricPalette(scheme: StyleState["scheme"], pct: number) {
         blur: `blur(${(pct * 18).toFixed(1)}px) saturate(${(100 + pct * 40).toFixed(0)}%)`,
         bg: `linear-gradient(158deg, rgba(104,124,168,${pct * 0.58}), rgba(40,52,88,${pct * 0.66}))`,
       };
+    case "clay":
     case "cocoa":
-      // 可可：暖棕黑玻璃 + 奶白字，像老唱片的封套
+      // 雾陶（2026-12-15 新增，替换下线的「可可」）：莫兰迪**双色**方案 ——
+      //   未唱 = 雾蓝灰（低饱和冷色）  ·  已唱扫色 = 陶杏（低饱和暖色）
+      // 两种不同色相（不是同色透明度差），冷暖对照、带灰调，在深色玻璃上不刺眼。
+      // 旧存档里还留着 `lyricScheme: "cocoa"` 的，直接按雾陶渲染，避免配色回退错乱。
       return {
-        textColor: "#FBF3E7",
-        baseColor: "rgba(240,224,203,0.68)",
-        mutedColor: "rgba(228,208,184,0.58)",
-        shadowText: "rgba(38,24,16,0.6)",
-        glow: "rgba(226,186,132,0.5)",
-        divider: "rgba(240,224,203,0.24)",
-        border: `rgba(240,224,203,${pct * 0.28})`,
-        shadow: `0 20px 50px -24px rgba(30,16,8,${pct * 0.55})`,
+        textColor: "#E4B998", // 已唱扫色：陶杏 Morandi apricot
+        baseColor: "rgba(186,202,212,0.84)", // 未唱：雾蓝灰 Morandi dusty blue（比原稿提亮，保证浅玻璃上也读得清）
+        mutedColor: "rgba(186,202,212,0.66)",
+        shadowText: "rgba(16,22,28,0.62)",
+        glow: "rgba(228,185,152,0.5)",
+        divider: "rgba(186,202,212,0.3)",
+        border: `rgba(204,214,220,${pct * 0.3})`,
+        shadow: `0 20px 50px -24px rgba(10,16,24,${pct * 0.6})`,
         blur: `blur(${(pct * 18).toFixed(1)}px) saturate(${(100 + pct * 40).toFixed(0)}%)`,
-        bg: `linear-gradient(158deg, rgba(104,68,46,${pct * 0.6}), rgba(40,26,18,${pct * 0.66}))`,
+        bg: `linear-gradient(158deg, rgba(72,86,100,${pct * 0.62}), rgba(30,37,46,${pct * 0.68}))`,
       };
+    case "moss":
     case "gold":
-      // 香槟金：墨绿黑板 + 米金字，扫色时像金属反光
+      // 苔沙（2026-12-15 替换「香槟金」）：莫兰迪双色 —— 未唱灰豆绿 / 扫色麦沙
+      // 旧存档 `lyricScheme: "gold"` 直接按苔沙渲染。
       return {
-        textColor: "#F7E7C3",
-        baseColor: "rgba(214,190,146,0.68)",
-        mutedColor: "rgba(206,182,140,0.58)",
-        shadowText: "rgba(22,28,22,0.62)",
-        glow: "rgba(226,190,120,0.55)",
-        divider: "rgba(226,190,120,0.26)",
-        border: `rgba(232,204,150,${pct * 0.3})`,
-        shadow: `0 20px 50px -24px rgba(8,12,8,${pct * 0.6})`,
+        textColor: "#E3CEA0", // 扫色：麦沙
+        baseColor: "rgba(175,195,178,0.84)", // 未唱：灰豆绿
+        mutedColor: "rgba(175,195,178,0.66)",
+        shadowText: "rgba(10,16,12,0.62)",
+        glow: "rgba(227,206,160,0.5)",
+        divider: "rgba(175,195,178,0.3)",
+        border: `rgba(190,206,196,${pct * 0.3})`,
+        shadow: `0 20px 50px -24px rgba(8,12,10,${pct * 0.6})`,
         blur: `blur(${(pct * 18).toFixed(1)}px) saturate(${(100 + pct * 40).toFixed(0)}%)`,
-        bg: `linear-gradient(158deg, rgba(58,64,50,${pct * 0.66}), rgba(18,22,18,${pct * 0.72}))`,
+        bg: `linear-gradient(158deg, rgba(55,70,61,${pct * 0.62}), rgba(27,36,32,${pct * 0.68}))`,
       };
     case "ocean":
       // 深海：深靛蓝玻璃 + 冰蓝字，低饱和不刺眼
@@ -100,25 +106,32 @@ function lyricPalette(scheme: StyleState["scheme"], pct: number) {
         blur: `blur(${(pct * 18).toFixed(1)}px) saturate(${(100 + pct * 40).toFixed(0)}%)`,
         bg: `linear-gradient(158deg, rgba(38,48,30,${pct * 0.66}), rgba(14,20,12,${pct * 0.72}))`,
       };
+    case "rose":
     case "aurora":
     default:
-      // 极光白：白字 + 紫调深玻璃（默认）
+      // 烟玫（2026-12-15 替换「极光白」）：莫兰迪双色 —— 未唱藕灰紫 / 扫色干玫瑰
+      // 旧存档 `lyricScheme: "aurora"` 直接按烟玫渲染；未知 key 也归到此处。
       return {
-        textColor: "#FFFFFF",
-        baseColor: "rgba(255,255,255,0.68)",
-        mutedColor: "rgba(255,255,255,0.58)",
-        shadowText: "rgba(12,14,40,0.5)",
-        glow: "rgba(200,190,255,0.6)",
-        divider: "rgba(255,255,255,0.24)",
-        border: `rgba(255,255,255,${pct * 0.22})`,
-        shadow: `0 20px 50px -24px rgba(10,12,40,${pct * 0.55})`,
+        textColor: "#DDA8A5", // 扫色：干玫瑰
+        baseColor: "rgba(190,178,201,0.84)", // 未唱：藕灰紫
+        mutedColor: "rgba(190,178,201,0.66)",
+        shadowText: "rgba(14,12,18,0.62)",
+        glow: "rgba(221,168,165,0.5)",
+        divider: "rgba(190,178,201,0.3)",
+        border: `rgba(208,200,214,${pct * 0.3})`,
+        shadow: `0 20px 50px -24px rgba(10,8,14,${pct * 0.6})`,
         blur: `blur(${(pct * 18).toFixed(1)}px) saturate(${(100 + pct * 40).toFixed(0)}%)`,
-        bg: `linear-gradient(160deg, rgba(20,22,44,${pct * 0.52}), rgba(20,22,44,${pct * 0.32}))`,
+        bg: `linear-gradient(158deg, rgba(67,58,74,${pct * 0.62}), rgba(31,26,36,${pct * 0.68}))`,
       };
   }
 }
 
 const IDLE_MS = 4000;
+/** 状态圆点呼吸灯：固定红色，不随主题变色（用户 2026-12-15 指定）。
+ *  播放中与「待播放」都呼吸（用户 2026-12-15 追加：待播放也要跟播放一样）。
+ *  光晕用同色系半透明，走行内 `color` → keyframes 里的 `currentColor`。 */
+const DOT_RED = "#f0435c";
+const DOT_RED_GLOW = "rgba(240,67,92,0.6)";
 /** 歌词行高：父级与逐字 span 必须同一个值，否则字盒高矮不一 → 扫色出现色斑 */
 const LINE_HEIGHT = 1.26;
 /** 扫色分界的软边宽度（占整行的百分比），太小会像硬切，太大发糊 */
@@ -480,7 +493,31 @@ export function LyricsWindow() {
     const next = Math.round(Math.min(64, Math.max(16, style.fontSize + delta)));
     if (next === style.fontSize) return;
     setStyle((s) => ({ ...s, fontSize: next }));
-    void api.setSetting("lyricFontSize", next).catch(() => {});
+    persistSetting("lyricFontSize", next);
+  };
+
+  /**
+   * 悬浮窗改设置 → 落盘 + 同步主窗口。
+   *
+   * 🔴 只 `api.setSetting` 是不够的：主窗口 zustand 的 `values` 还是旧值，
+   *    下次 `lyrics-ready` → `pushAll` 会把旧值推回来（改了又弹回去）；
+   *    设置页滑块也看不到新值。所以同时 emit `lyric-setting`，
+   *    主窗口 LyricBridge 收到后调 `useSettings.getState().set()` —— 更新 values
+   *    （LyricBridge 的响应式 effect 随之把新值推回本窗口，形成闭环）+ 防抖写盘，
+   *    退出前 flush 也会带上它。
+   */
+  const persistSetting = (key: string, value: unknown) => {
+    void api.setSetting(key, value).catch(() => {});
+    void emitTo("main", "lyric-setting", { key, value }).catch(() => {});
+  };
+
+  /** 背景透明度（0..100）加减，和字体一样持久化（2026-12-15 修：
+   *  以前只 setStyle 不写设置 → 隐藏后再显示/重启就回到旧值）。 */
+  const changeOpacity = (delta: number) => {
+    const next = Math.round(Math.min(100, Math.max(0, style.opacity + delta)));
+    if (next === style.opacity) return;
+    setStyle((s) => ({ ...s, opacity: next }));
+    persistSetting("lyricOpacity", next);
   };
 
   const theme = accentTheme(style.accent);
@@ -623,10 +660,10 @@ export function LyricsWindow() {
               >
                 <span className="text-[11px] font-bold leading-none">A+</span>
               </GlyphBtn>
-              <GlyphBtn title="更透明" onClick={() => setStyle((s) => ({ ...s, opacity: Math.max(0, s.opacity - 12) }))}>
+              <GlyphBtn title="更透明" onClick={() => changeOpacity(-12)}>
                 <Minus size={11} />
               </GlyphBtn>
-              <GlyphBtn title="更不透明" onClick={() => setStyle((s) => ({ ...s, opacity: Math.min(100, s.opacity + 12) }))}>
+              <GlyphBtn title="更不透明" onClick={() => changeOpacity(12)}>
                 <Plus size={11} />
               </GlyphBtn>
               <GlyphBtn
@@ -758,11 +795,14 @@ export function LyricsWindow() {
             </svg>
           </div>
 
+          {/* 状态圆点：无论播放中还是「待播放」都固定红色 + 呼吸灯（透明度 + 缩放 +
+              光晕，光晕走 `color` → keyframes 的 `currentColor`）。文字仍按状态显示
+              DESKTOP LYRIC / 待播放。 */}
           <span
-            className="h-1.5 w-1.5 rounded-full"
+            className="h-1.5 w-1.5 rounded-full lyric-dot-breathe"
             style={{
-              background: playing ? theme.accent : mutedColor,
-              boxShadow: playing ? `0 0 8px ${theme.glow}` : "none",
+              background: DOT_RED,
+              color: DOT_RED_GLOW,
             }}
           />
           <span className="text-[9px] font-semibold tracking-[0.08em]" style={{ color: mutedColor }}>

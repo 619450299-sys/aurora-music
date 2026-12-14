@@ -34,13 +34,25 @@ type Tab = "appearance" | "audio" | "account" | "rules" | "lyrics" | "about";
 
 /** 配色方案。色值在 LyricsWindow 的 lyricPalette() 里统一定义，这里只放文案。 */
 const SCHEMES: { key: string; name: string; desc: string; swatch: string }[] = [
-  { key: "aurora", name: "极光白", desc: "白字 + 紫调深玻璃，深色桌面", swatch: "linear-gradient(150deg,#5b56a8,#1c1e36)" },
+  // 烟玫（2026-12-15 替换「极光白」）：莫兰迪双色 —— 未唱藕灰紫 / 扫色干玫瑰
+  { key: "rose", name: "烟玫", desc: "莫兰迪双色 · 藕紫→干玫瑰", swatch: "linear-gradient(140deg,#2b2433 0%,#433a4a 32%,#beb2c9 62%,#dda8a5 100%)" },
   { key: "mist", name: "雾霭", desc: "冷灰蓝玻璃，字色偏冷，安静", swatch: "linear-gradient(150deg,#7d90b3,#2c385c)" },
-  { key: "cocoa", name: "可可", desc: "暖棕黑玻璃 + 奶白字，复古", swatch: "linear-gradient(150deg,#8a6046,#261a14)" },
-  { key: "gold", name: "香槟金", desc: "墨绿黑板 + 米金字，像老唱片", swatch: "linear-gradient(150deg,#4c5346,#141814)" },
+  // 雾陶（2026-12-15 替换原「可可」）：莫兰迪双色 —— 未唱雾蓝灰 / 扫色陶杏
+  { key: "clay", name: "雾陶", desc: "莫兰迪双色 · 灰蓝→陶杏", swatch: "linear-gradient(140deg,#3a4652 0%,#687683 40%,#9db0bc 62%,#e4b998 100%)" },
+  // 苔沙（2026-12-15 替换「香槟金」）：莫兰迪双色 —— 未唱灰豆绿 / 扫色麦沙
+  { key: "moss", name: "苔沙", desc: "莫兰迪双色 · 豆绿→麦沙", swatch: "linear-gradient(140deg,#1e2a24 0%,#37463d 32%,#afc3b2 62%,#e3cea0 100%)" },
   { key: "ocean", name: "深海", desc: "深靛蓝玻璃 + 冰蓝字，低饱和", swatch: "linear-gradient(150deg,#2a4462,#081428)" },
   { key: "lime", name: "青柠黄", desc: "深炭绿玻璃 + 青柠黄字，醒目", swatch: "linear-gradient(150deg,#3a4a2c,#0e140c)" },
 ];
+
+/** 已下线的旧配色 key → 替代方案（旧存档迁移用）。
+ *  2026-12-15：「可可」移除，由「雾陶」双色方案接替 ——
+ *  存着 cocoa 的用户直接高亮/显示雾陶，不必手动重选。 */
+const SCHEME_LEGACY: Record<string, string> = {
+  cocoa: "clay",
+  aurora: "rose",
+  gold: "moss",
+};
 
 /**
  * 三项歌词外观设置的**出厂默认值**。
@@ -115,14 +127,19 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
   }, []);
 
   const accent = settings.get<string>("accent", "aurora");
+  // 关闭窗口时的行为：tray（默认，最小化到托盘）/ exit（退出）。
+  // 后端 CloseRequested 与标题栏 X 都读这个键，fallback 必须一致。
+  const closeAction = settings.get<string>("closeAction", "tray");
   // 开场动画播完第一轮后是否自动进入主界面。
   // 默认 false（关闭）= 必须点「推门而入」，保持"用户主动进入"的仪式感。
   const bootAutoEnter = settings.get<boolean>("bootAutoEnter", false);
   /** 开场音效默认开 —— 它是品牌动画的一部分，默认静音的动画等于白做 */
   const bootSound = settings.get<boolean>("bootSound", true);
   const fontSize = settings.get<number>("lyricFontSize", LYRIC_DEFAULTS.fontSize);
-  // 已下线的方案（如 ink/outline）在旧存档里可能还留着，统一归到极光白
-  const saved = settings.get<string>("lyricScheme", LYRIC_DEFAULTS.scheme);
+  // 已下线的方案在旧存档里可能还留着：先把旧 key 别名映射到替代方案，
+  // 再校验是否在现行清单里，否则归到默认
+  const rawScheme = settings.get<string>("lyricScheme", LYRIC_DEFAULTS.scheme);
+  const saved = SCHEME_LEGACY[rawScheme] ?? rawScheme;
   const scheme = SCHEMES.some((s) => s.key === saved) ? saved : LYRIC_DEFAULTS.scheme;
   /** 流体背景（T1 试验版）。默认开，强度 100 */
   const fluidOn = settings.get<boolean>("lyricFluidBackdrop", true);
@@ -225,7 +242,9 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
           {/* ① 主题色 */}
           <div>
             <p className="mb-2 text-[11.5px] font-semibold text-ink-2">主题色</p>
-            <div className="grid grid-cols-5 gap-2">
+            {/* 8 个主题用 4 列排（2 行 × 4，顺序 2026-12-15 用户指定）：
+                梦幻紫 雾蓝 翡翠绿 黑白灰 / 烈焰红 暖纸 深海蓝 尊贵金 */}
+            <div className="grid grid-cols-4 gap-2">
               {ACCENTS.map((a) => (
                 <button
                   key={a.key}
@@ -250,7 +269,44 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             </div>
           </div>
 
-          {/* ② 开场动画自动跳转 */}
+          {/* ② 关闭窗口时（2026-12-15 新增；关窗行为，紧跟在主题色后） */}
+          <div className="rounded-inner border border-white/60 bg-white/40 p-3">
+            <div className="min-w-0">
+              <p className="text-[11.5px] font-semibold text-ink-2">关闭窗口时</p>
+              <p className="mt-1 text-[10.5px] leading-relaxed text-ink-3">
+                最小化到托盘（默认）：点 X / Alt+F4 只隐藏主窗口，音乐继续播放，可在托盘图标恢复或退出。
+                <br />
+                关窗退出：直接退出软件并停止播放（等价于原来的行为）。
+              </p>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {(
+                [
+                  { key: "tray", name: "最小化到托盘", desc: "推荐 · 后台继续播放" },
+                  { key: "exit", name: "关窗退出", desc: "直接关闭软件" },
+                ] as const
+              ).map((opt) => {
+                const active = closeAction === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    onClick={() => settings.set("closeAction", opt.key)}
+                    className={cn(
+                      "rounded-inner border px-3 py-2 text-left transition-all duration-200",
+                      active
+                        ? "border-transparent bg-white shadow-[0_10px_22px_-14px_rgba(30,32,80,0.55)]"
+                        : "border-white/50 bg-white/35 hover:bg-white/60"
+                    )}
+                  >
+                    <span className="block text-[11.5px] font-semibold text-ink">{opt.name}</span>
+                    <span className="mt-0.5 block text-[10px] text-ink-3">{opt.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* ③ 开场动画自动跳转 */}
           <div className="flex items-start gap-3 rounded-inner border border-white/60 bg-white/40 p-3">
             <div className="min-w-0 flex-1">
               <p className="text-[11.5px] font-semibold text-ink-2">开场动画自动跳转</p>

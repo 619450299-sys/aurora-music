@@ -157,7 +157,15 @@ export function TitleBar() {
               try {
                 await useSettings.getState().flush();
               } catch {
-                /* 写盘失败也要能退出 */
+                /* 写盘失败也要能退出/隐藏 */
+              }
+              // 关闭行为设置：tray（默认，最小化到托盘）/ exit（退出）。
+              // 🔴 托盘模式必须走 `hide()`：后端 CloseRequested 也会按同一设置分流，
+              //    这里提前处理是为了「标题栏 X」和 Alt+F4 一致。
+              const closeAction = useSettings.getState().get<string>("closeAction", "tray");
+              if (closeAction === "tray") {
+                await win().hide().catch(() => undefined);
+                return;
               }
               try {
                 await api.quit();

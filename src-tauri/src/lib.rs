@@ -13,6 +13,8 @@ mod native_playback;
 mod pcm_scale;
 mod shutdown;
 mod state;
+mod tray;
+mod tray_icon;
 
 use state::AppState;
 use tauri::{Emitter, Manager, WindowEvent};
@@ -78,6 +80,8 @@ pub fn run() {
             let w = st.get_u64("windowWidth", 1320);
             let h = st.get_u64("windowHeight", 860);
             app.manage(st);
+            // 系统托盘：常驻图标 + 菜单（失败只写日志，不影响播放）
+            tray::init(app.handle());
             if let Some(win) = app.get_webview_window("main") {
                 if (1080..=6000).contains(&w) && (700..=4000).contains(&h) {
                     let _ = win.set_size(tauri::LogicalSize::new(w as f64, h as f64));
@@ -229,6 +233,20 @@ pub fn run() {
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
                     let app = window.app_handle().clone();
+
+                    // 关闭窗口行为设置：tray（默认，最小化到托盘）/ exit（退出）。
+                    // 🔴 托盘模式下 **隐藏** 而不是销毁：窗口仍存在 →
+                    //    "主窗口消失看门狗" 不会触发误退出，音频线程照常播放。
+                    //    歌词浮窗不隐藏（用户 2026-12-15 确认）。
+                    let close_action = app.state::<AppState>().get_str("closeAction", "tray");
+                    if close_action == "tray" {
+                        api.prevent_close();
+                        let _ = app.emit("app-hide-to-tray", ());
+                        let _ = window.hide();
+                        crate::logger::log("[托盘] 关闭窗口 → 最小化到托盘（音乐继续播放）");
+                        return;
+                    }
+
                     crate::logger::log("[退出] 收到 CloseRequested，已拦截等待前端 flush");
 
                     // 🔴 先拦下来，让前端有机会把防抖中的设置写盘。

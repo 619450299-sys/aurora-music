@@ -378,9 +378,17 @@ impl Engine {
         }
         self.output = None;
         if let Some(dec) = self.decoder.as_mut() {
+            // 先置「不在播」再停线程：解码线程退出时也会置，这里兜底
+            // （线程可能已提前退出，仅靠它来置不可靠）。
+            dec.state
+                .playing
+                .store(false, std::sync::atomic::Ordering::Release);
             dec.stop();
         }
         self.decoder = None;
+        // 🔴 清空无锁快照：否则 native_position() 仍读到旧 Arc 的冻结状态
+        //    （pos/playing=true），刷新页面后前端会把「假在播」写回 store。
+        crate::audio::decoder::clear_live_state();
     }
 }
 

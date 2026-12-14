@@ -464,6 +464,33 @@ export default function App() {
     return () => unlisten?.();
   }, []);
 
+  // ------------------------------------------------------------- 托盘菜单 / 隐藏到托盘
+  //
+  // 托盘菜单的播放控制由后端转发成 `tray-control` 事件（payload: toggle/prev/next）。
+  // 用 getState() 取最新动作本体，避免闭包里拿到旧引用。
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let unlistenHide: (() => void) | undefined;
+    void listen<string>("tray-control", (e) => {
+      const s = usePlayer.getState();
+      if (e.payload === "toggle") s.toggle();
+      else if (e.payload === "prev") s.prev();
+      else if (e.payload === "next") s.next();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    // 隐藏到托盘前：把防抖中的设置写盘（隐藏不退出，但下次崩了就没机会补写）
+    void listen("app-hide-to-tray", () => {
+      void useSettings.getState().flush().catch(() => undefined);
+    }).then((fn) => {
+      unlistenHide = fn;
+    });
+    return () => {
+      unlisten?.();
+      unlistenHide?.();
+    };
+  }, []);
+
   // ------------------------------------------------------------- 记住最后播放
   const currentId = usePlayer((s) => s.current()?.id);
   useEffect(() => {

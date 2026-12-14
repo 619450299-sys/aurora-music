@@ -33,8 +33,9 @@ export function AlbumArt({ song, playing = false, className, rounded = "rounded-
     <div
       className={cn("album-art relative shrink-0 overflow-hidden", rounded, className)}
       style={{
-        background: `linear-gradient(148deg, hsl(${hue} 96% 86%) 0%, hsl(${hue} 84% 68%) 42%, hsl(${hue2} 72% 46%) 100%)`,
-        boxShadow: `0 26px 50px -28px hsl(${hue} 60% 40% / 0.65), inset 0 1px 0 rgba(255,255,255,0.7)`,
+        // 饱和度用 `--hue-sat` 倍率（mono 主题为 0 → 黑白灰占位封面）
+        background: `linear-gradient(148deg, hsl(${hue} calc(96% * var(--hue-sat, 1)) 86%) 0%, hsl(${hue} calc(84% * var(--hue-sat, 1)) 68%) 42%, hsl(${hue2} calc(72% * var(--hue-sat, 1)) 46%) 100%)`,
+        boxShadow: `0 26px 50px -28px hsl(${hue} calc(60% * var(--hue-sat, 1)) 40% / 0.65), inset 0 1px 0 rgba(255,255,255,0.7)`,
       }}
     >
       {/* 真实内嵌封面：有图就用它，没有就靠下面那层渐变兜底 */}
@@ -56,11 +57,11 @@ export function AlbumArt({ song, playing = false, className, rounded = "rounded-
           {/* 光斑 */}
           <div
             className="absolute -left-6 -top-8 h-2/3 w-2/3 rounded-full opacity-70 blur-2xl animate-drift"
-            style={{ background: `radial-gradient(circle, hsl(${hue + 18} 100% 92% / 0.95), transparent 70%)` }}
+            style={{ background: `radial-gradient(circle, hsl(${hue + 18} calc(100% * var(--hue-sat, 1)) 92% / 0.95), transparent 70%)` }}
           />
           <div
             className="absolute -bottom-10 -right-6 h-2/3 w-2/3 rounded-full opacity-55 blur-2xl"
-            style={{ background: `radial-gradient(circle, hsl(${hue2 + 30} 90% 78% / 0.9), transparent 70%)` }}
+            style={{ background: `radial-gradient(circle, hsl(${hue2 + 30} calc(90% * var(--hue-sat, 1)) 78% / 0.9), transparent 70%)` }}
           />
           {/* 唱片同心环 */}
           <svg className="absolute inset-0 h-full w-full opacity-[0.22]" viewBox="0 0 200 200">

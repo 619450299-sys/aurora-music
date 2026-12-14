@@ -313,6 +313,12 @@ export function FluidBackdrop({ coverUrl, playing, intensity = 100, className }:
       const short = Math.min(w, h);
       const boost = 1 + energy * 0.16; // 能量影响 ±16% 半径，克制
 
+      // 饱和度倍率：mono 主题为 0（流体色团变灰），其他主题 1。
+      // 每帧读一次（getComputedStyle 很便宜），这样切主题能立刻生效、不用重建组件。
+      const satMul = parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue("--hue-sat") || "1"
+      );
+
       for (const b of blobs) {
         // 李萨如轨迹：两个轴不同频率，路径不快速闭合，看起来像缓慢游动
         const cx = w * (0.5 + 0.34 * Math.sin(t * b.fx * 2 * Math.PI + b.px));
@@ -320,11 +326,12 @@ export function FluidBackdrop({ coverUrl, playing, intensity = 100, className }:
         const r = short * b.radius * boost;
 
         const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-        grad.addColorStop(0, `hsla(${b.h}, ${b.s * 100}%, ${b.l * 100}%, ${BLOB_ALPHA})`);
+        const sat = b.s * 100 * (Number.isFinite(satMul) ? satMul : 1);
+        grad.addColorStop(0, `hsla(${b.h}, ${sat}%, ${b.l * 100}%, ${BLOB_ALPHA})`);
         // 中段衰减不要太快：0.45 会让色团中心瞬间塌成透明，
         // 4 个叠一起就只剩一片灰白（T1 首版的实测观感）。
-        grad.addColorStop(0.5, `hsla(${b.h}, ${b.s * 100}%, ${b.l * 100}%, ${BLOB_ALPHA * 0.62})`);
-        grad.addColorStop(1, `hsla(${b.h}, ${b.s * 100}%, ${b.l * 100}%, 0)`);
+        grad.addColorStop(0.5, `hsla(${b.h}, ${sat}%, ${b.l * 100}%, ${BLOB_ALPHA * 0.62})`);
+        grad.addColorStop(1, `hsla(${b.h}, ${sat}%, ${b.l * 100}%, 0)`);
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);

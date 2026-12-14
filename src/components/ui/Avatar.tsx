@@ -120,8 +120,8 @@ export function AvatarFallback({
         className
       )}
       style={{
-        // 兜底底色：由标题哈希出的稳定色相（同一首歌每次都一样）
-        background: `linear-gradient(150deg, hsl(${hue} 78% 74%) 0%, hsl(${hue + 22} 62% 52%) 100%)`,
+        // 兜底底色：由标题哈希出的稳定色相（同一首歌每次都一样）；mono 主题下饱和度归零
+        background: `linear-gradient(150deg, hsl(${hue} calc(78% * var(--hue-sat, 1)) 74%) 0%, hsl(${hue + 22} calc(62% * var(--hue-sat, 1)) 52%) 100%)`,
       }}
       aria-hidden={!letter}
       data-failed={failed ? "true" : "false"}

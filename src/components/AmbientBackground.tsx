@@ -1,6 +1,9 @@
 /**
  * 背景氛围层：三个极慢漂移的模糊色团 + 冷白径向光。
  * 只用 CSS 动画（合成层），不参与 React 重渲染。
+ *
+ * 颜色走 4 个 CSS 变量（--hue-a/b 色相 + --blob-sat 饱和度 + 亮度），
+ * 这样「黑白灰」主题只改变量就能让色团变灰，不用改这里的代码。
  */
 export function AmbientBackground() {
   return (
@@ -12,7 +15,8 @@ export function AmbientBackground() {
           height: 620,
           left: -160,
           top: -220,
-          background: "radial-gradient(circle, hsl(var(--hue-a) 90% 78% / 0.55), transparent 68%)",
+          background:
+            "radial-gradient(circle, hsl(var(--hue-a) calc(var(--blob-sat) * 1%) 78% / 0.55), transparent 68%)",
         }}
       />
       <div
@@ -23,7 +27,8 @@ export function AmbientBackground() {
           right: -180,
           top: 40,
           animationDelay: "-6s",
-          background: "radial-gradient(circle, hsl(var(--hue-b) 88% 80% / 0.5), transparent 68%)",
+          background:
+            "radial-gradient(circle, hsl(var(--hue-b) calc(var(--blob-sat) * 0.98%) 80% / 0.5), transparent 68%)",
         }}
       />
       <div
@@ -34,7 +39,8 @@ export function AmbientBackground() {
           left: "32%",
           bottom: -260,
           animationDelay: "-11s",
-          background: "radial-gradient(circle, hsl(var(--hue-a) 70% 88% / 0.55), transparent 70%)",
+          background:
+            "radial-gradient(circle, hsl(var(--hue-a) calc(var(--blob-sat) * 0.78%) 88% / 0.55), transparent 70%)",
         }}
       />
       <div

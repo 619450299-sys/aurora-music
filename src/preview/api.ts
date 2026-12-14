@@ -74,6 +74,7 @@ const settings = {
   lyricAlign: "center",
   lyricFluidBackdrop: true,
   lyricFluidIntensity: 60,
+  closeAction: "tray",
   lastSongId: "s1",
 };
 

@@ -9,8 +9,20 @@ export interface AccentTheme {
   hueB: number;
   /** 封面/极光渐变的三色 */
   art: [string, string, string];
+  /**
+   * 黑白灰主题：为 true 时，`index.css` 里的 `[data-accent="mono"]` 覆盖块
+   * 会把画布 / 玻璃 / 文字 / 边线 / 极光饱和度整套换成灰阶。
+   * 其他主题不动这些令牌（保持原先的浅紫玻璃拟态）。
+   */
+  mono?: boolean;
 }
 
+/**
+ * 主题顺序（2026-12-15 用户指定，设置页 4 列 × 2 行）：
+ *   梦幻紫  雾蓝    翡翠绿  黑白灰
+ *   烈焰红  暖纸    深海蓝  尊贵金
+ * 顺序只影响渲染顺序，key / 色值不动。
+ */
 export const ACCENTS: AccentTheme[] = [
   {
     key: "aurora",
@@ -24,15 +36,17 @@ export const ACCENTS: AccentTheme[] = [
     art: ["#B7A9FF", "#7C63F5", "#4B3BC4"],
   },
   {
-    key: "ocean",
-    name: "深海蓝",
-    accent: "#2F6BF3",
-    deep: "#1B45B8",
-    soft: "rgba(47,107,243,0.13)",
-    glow: "rgba(47,107,243,0.5)",
-    hueA: 222,
-    hueB: 196,
-    art: ["#A9C4FF", "#4C7BF0", "#1B45B8"],
+    // 雾蓝：冷灰蓝画布 + 靛青强调。像阴天 / 莫兰迪蓝灰，安静克制。
+    // 整块画布 / 文字 / 玻璃阴影都在 index.css 的 [data-accent="slate"] 里覆盖。
+    key: "slate",
+    name: "雾蓝",
+    accent: "#3B5B8C",
+    deep: "#26406B",
+    soft: "rgba(59,91,140,0.13)",
+    glow: "rgba(59,91,140,0.5)",
+    hueA: 220,
+    hueB: 200,
+    art: ["#BCCDE3", "#5C7BA8", "#26406B"],
   },
   {
     key: "mint",
@@ -46,6 +60,20 @@ export const ACCENTS: AccentTheme[] = [
     art: ["#A5EBD6", "#3EC7A0", "#0A6E55"],
   },
   {
+    // 黑白灰极简：结构/毛玻璃不变，只换色（画布、玻璃、极光、强调色全变灰阶）。
+    // 真正的整套令牌覆盖在 index.css 的 [data-accent="mono"] 里。
+    key: "mono",
+    name: "黑白灰",
+    accent: "#050505",
+    deep: "#000000",
+    soft: "rgba(0,0,0,0.14)",
+    glow: "rgba(0,0,0,0.5)",
+    hueA: 0,
+    hueB: 0,
+    art: ["#cfcfcf", "#5c5c5c", "#111111"],
+    mono: true,
+  },
+  {
     key: "sunset",
     name: "烈焰红",
     accent: "#F0435C",
@@ -55,6 +83,30 @@ export const ACCENTS: AccentTheme[] = [
     hueA: 350,
     hueB: 22,
     art: ["#FFB3BE", "#F4566B", "#B71F35"],
+  },
+  {
+    // 暖纸：暖米黄画布 + 焦糖棕强调。像旧书页 / 咖啡馆的暖调。
+    // 整块画布 / 文字 / 玻璃阴影都在 index.css 的 [data-accent="warm"] 里覆盖。
+    key: "warm",
+    name: "暖纸",
+    accent: "#A3672E",
+    deep: "#7A4A1C",
+    soft: "rgba(163,103,46,0.14)",
+    glow: "rgba(163,103,46,0.5)",
+    hueA: 32,
+    hueB: 48,
+    art: ["#F0DCC0", "#C9965A", "#7A4A1C"],
+  },
+  {
+    key: "ocean",
+    name: "深海蓝",
+    accent: "#2F6BF3",
+    deep: "#1B45B8",
+    soft: "rgba(47,107,243,0.13)",
+    glow: "rgba(47,107,243,0.5)",
+    hueA: 222,
+    hueB: 196,
+    art: ["#A9C4FF", "#4C7BF0", "#1B45B8"],
   },
   {
     key: "gold",
@@ -80,6 +132,9 @@ export function applyAccent(key: string) {
   root.style.setProperty("--accent-glow", theme.glow);
   root.style.setProperty("--hue-a", String(theme.hueA));
   root.style.setProperty("--hue-b", String(theme.hueB));
+  // 极光色团饱和度：mono 主题归零（变纯灰），其他主题恢复默认 90。
+  // 必须显式写回去 —— 从 mono 切到别的主题时，不能让 0 残留。
+  root.style.setProperty("--blob-sat", theme.mono ? "0" : "90");
   root.dataset.accent = theme.key;
   return theme;
 }

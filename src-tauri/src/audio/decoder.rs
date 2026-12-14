@@ -241,6 +241,23 @@ fn publish_state(s: &Arc<DecodeState>, ended: &Arc<AtomicBool>) {
     *slot.write().unwrap_or_else(|e| e.into_inner()) = Some(ended.clone());
 }
 
+/// 清空无锁状态快照（`Engine::stop_all` 拆掉解码线程后调用）。
+///
+/// 🔴 必须清：`native_position()` / `native_ended()` 读的是这份快照（为了不拿
+///    引擎锁）。只停线程不清快照的话，它们会一直返回停止前的
+///    `(pos, dur, playing=true)` + `ended` 旧值；页面刷新（Ctrl+R）后前端
+///    100ms 轮询据此把 `playing` 又写回 store —— 表现就是「按钮显示暂停、
+///    进度条定格、没声音、点了没反应」。
+///    清空后 `native_position()` 返回 None，前端直接跳过该拍（`native.ts`）。
+pub fn clear_live_state() {
+    if let Some(slot) = LIVE_STATE.get() {
+        *slot.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    if let Some(slot) = LIVE_ENDED.get() {
+        *slot.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 /// 起一个解码线程，返回解码侧的生产者
 pub fn spawn_decoder(
     producer: Producer<f32>,
@@ -300,6 +317,13 @@ pub fn spawn_decoder(
                 blocked_loops: 0,
             };
             decoder.run(cmd_rx);
+            // 🔴 线程无论因何退出（Shutdown / 异常），都把「在播」置 false。
+            //    以前只在正常暂停分支清，Shutdown 直接 return —— 旧 Arc 留在
+            //    LIVE_STATE 里 playing 还是 true，native_position() 永远报告「在播」。
+            decoder
+                .state
+                .playing
+                .store(false, std::sync::atomic::Ordering::Release);
             let _ = ack_tx.send(());
         })
         .expect("spawn decoder thread");
@@ -1764,5 +1788,30 @@ mod swap_producer_tests {
         // saturating_sub 保证位置不出现巨大负数，停在 base_ms
         let rate = 48_000;
         assert_eq!(pos(100_000, 500, 900, rate), 100_000);
+    }
+}
+
+#[cfg(test)]
+mod live_snapshot_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// 回归（2026-12-15 Ctrl+R 刷新后「假在播/进度条定格/无声/点暂停无反应」）：
+    /// `Engine::stop_all` 后必须清掉无锁快照，否则 `native_position()` 会一直
+    /// 读旧 Arc 返回停止前的 (pos, dur, playing=true)，前端轮询又把 playing
+    /// 写回 store。
+    #[test]
+    fn clear_live_state_removes_stale_snapshot() {
+        let s = Arc::new(DecodeState::default());
+        s.playing.store(true, Ordering::Release);
+        let ended = Arc::new(AtomicBool::new(true));
+        publish_state(&s, &ended);
+        assert!(live_state().is_some());
+        assert!(live_ended().is_some());
+
+        clear_live_state();
+
+        assert!(live_state().is_none());
+        assert!(live_ended().is_none());
     }
 }

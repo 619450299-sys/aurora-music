@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-music"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "aes",
  "base64 0.22.1",

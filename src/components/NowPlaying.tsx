@@ -406,8 +406,8 @@ function AlbumArtGlow({ song, playing }: { song: Song | null; playing: boolean }
           backgroundPosition: "center",
         }
       : {
-          background: `radial-gradient(70% 70% at 34% 28%, hsl(${hue + 18} 96% 74%), transparent 75%),
-                       radial-gradient(64% 64% at 70% 74%, hsl(${hue + 46} 88% 64%), transparent 72%)`,
+          background: `radial-gradient(70% 70% at 34% 28%, hsl(${hue + 18} calc(96% * var(--hue-sat, 1)) 74%), transparent 75%),
+                       radial-gradient(64% 64% at 70% 74%, hsl(${hue + 46} calc(88% * var(--hue-sat, 1)) 64%), transparent 72%)`,
         };
 
   /**
