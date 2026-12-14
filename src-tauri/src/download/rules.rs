@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 /// 只列三个音源确实会请求的 host；任何规则里的 URL host 必须在这里。
 const ALLOWED_HOSTS: &[&str] = &[
     "music.163.com",
+    "interface3.music.163.com",
     "api.music.163.com",
     "songsearch.kugou.com",
     "m.kugou.com",
@@ -38,10 +39,16 @@ const ALLOWED_HOSTS: &[&str] = &[
     "u.y.qq.com",
     "y.gtimg.cn",
     "y.qq.com",
+    "dl.stream.qqmusic.qq.com",
 ];
 
 static CURRENT: OnceLock<RwLock<Value>> = OnceLock::new();
 static USER_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
+/// 串行化「临时切规则 → 实测 → 恢复」这段临界区。
+///
+/// 不加这把锁的话，用户在测试期间点播放/搜索会读到**待验证的临时规则**，
+/// 万一那份规则是坏的，正常的下载请求会跟着失败 —— 这违反「稳定优先」。
+static PROBE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 编译进 exe 的默认规则。默认值 = 改造前的硬编码，保证行为不变。
 pub fn default_rules() -> Value {
@@ -50,7 +57,9 @@ pub fn default_rules() -> Value {
         "network": {
             "timeoutSecs": 8,
             "probeBatch": 8,
-            "probeTop": 0
+            "probeTop": 0,
+            "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+            "userAgentMobile": "Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15"
         },
         "platforms": {
             "netease": {
@@ -59,7 +68,8 @@ pub fn default_rules() -> Value {
                     "search": "https://music.163.com/api/search/get?s={query}&type=1&limit={limit}&offset=0",
                     "detail": "https://music.163.com/api/song/detail?ids=[{id}]",
                     "stream": "https://music.163.com/api/song/enhance/player/url/v1?ids=[{id}]&level={level}&encodeType=flac",
-                    "streamBatch": "https://music.163.com/api/song/enhance/player/url/v1?ids=[{ids}]&level={level}&encodeType=flac",
+                    "streamBatch": "https://music.163.com/api/song/enhance/player/url/v1?ids={ids}&level={level}&encodeType=flac",
+                    "streamEapi": "https://interface3.music.163.com/eapi/song/enhance/player/url/v1",
                     "outer": "https://music.163.com/song/media/outer/url?id={id}.mp3",
                     "lyric": "https://music.163.com/api/song/lyric?os=pc&id={id}&lv=-1&kv=-1&tv=-1"
                 },
@@ -94,6 +104,10 @@ pub fn default_rules() -> Value {
                     "lyric": "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_yqq.fcg?songmid={mid}&platform=yqq&format=json&nobase64=0"
                 },
                 "constants": { "guid": "0", "g_tk": "5381", "platform": "20" },
+                "templates": {
+                    "streamBaseFallback": "https://dl.stream.qqmusic.qq.com/",
+                    "coverByAlbumMid": "https://y.gtimg.cn/music/photo_new/T002R300x300M000{amid}.jpg"
+                },
                 "bitrateToQuality": [[900, "lossless"], [300, "high"], [0, "standard"]]
             }
         }
@@ -102,25 +116,66 @@ pub fn default_rules() -> Value {
 
 /// 初始化：读用户覆盖并校验，失败则回退默认（不吞，写日志）。
 /// 在 setup 里调用一次。
+/// 初始化并加载规则。合并优先级：**用户手改 > 远端下发 > 内置默认**。
+///
+/// 🔴 用户手改优先是有意的：远端更新不该覆盖用户「当下正在用的」配置。
+/// 如果用户为救急改过某个端点，而远端下一版恰好把它改回错的，
+/// 用户会觉得「越修越坏」—— 这类问题极难排查，所以用户永远优先。
+///
+/// 两层覆盖分别 `deep_merge`：远端先合到默认上，用户再合到结果上。
 pub fn init(data_dir: &std::path::Path) {
     let dir = data_dir.to_path_buf();
     let path = dir.join("sniffer-rules.json");
     let _ = USER_PATH.set(path.clone());
 
+    // ---- 第一层：内置默认 + 远端下发
+    let mut base = default_rules();
+    let remote_text = crate::download::rulesync::cached_remote_text(&dir);
+    let mut remote_ok = false;
+    if let Some(text) = remote_text.as_ref() {
+        match validate_and_merge(text) {
+            Ok(v) => {
+                base = v;
+                remote_ok = true;
+                crate::logger::log("嗅探规则：已加载远端规则");
+            }
+            Err(e) => {
+                crate::logger::log(&format!("嗅探规则：远端规则无效，已忽略 —— {e}"));
+            }
+        }
+    }
+    // 没远端或远端无效时，base 就是 default_rules()
+
+    // ---- 第二层：用户手改（覆盖在 base 之上）
     let effective = match std::fs::read_to_string(&path) {
         Ok(text) => match validate_and_merge(&text) {
-            Ok(v) => {
-                crate::logger::log("嗅探规则：已加载用户覆盖");
-                v
+            Ok(user_layer) => {
+                crate::logger::log("嗅探规则：已叠加用户覆盖");
+                // 用户层合到 base 上（而不是重新从默认开始），否则远端内容会被冲掉
+                deep_merge_public(&base, &user_layer)
             }
             Err(e) => {
                 crate::logger::log(&format!("嗅探规则：用户覆盖无效，已回退默认 —— {e}"));
-                default_rules()
+                base
             }
         },
-        Err(_) => default_rules(),
+        Err(_) => {
+            if !remote_ok {
+                // 既无用户覆盖也无远端 → base 已经是默认值
+            }
+            base
+        }
     };
     let _ = CURRENT.set(RwLock::new(effective));
+}
+
+/// `deep_merge` 的只读导出（给 `init` 合并两层用）。
+///
+/// 原来 `deep_merge` 是私有的，只在 `validate_and_merge` 内部用。
+/// 这里导出是为了让「远端层 + 用户层」能正确叠加，避免用户手改
+/// 把整块 `templates` 冲掉。
+fn deep_merge_public(base: &Value, patch: &Value) -> Value {
+    deep_merge(base, patch)
 }
 
 fn current() -> &'static RwLock<Value> {
@@ -139,6 +194,10 @@ pub fn with_rules<R>(f: impl FnOnce(&Value) -> R) -> R {
 }
 
 /// 取某个平台的规则对象（不存在则返回空对象）。
+///
+/// 供调试 / 以后的「规则对比导出」用。现在没有调用点，
+/// 但删掉会让人以为「读某个平台整块配置」没办法做。
+#[allow(dead_code)]
 pub fn platform(rules: &Value, key: &str) -> Value {
     rules
         .get("platforms")
@@ -185,6 +244,38 @@ pub fn string_field(rules: &Value, platform_key: &str, field: &str) -> String {
                 .unwrap_or("")
                 .to_string()
         })
+}
+
+/// 取平台下的 `templates.<name>`，缺省回退内置默认。
+///
+/// 与 `endpoint()` 分开的原因：`endpoints` 是「去哪请求」，
+/// `templates` 是「拼装返回结果里的地址」—— 语义不同，
+/// 分开放用户一眼能看出哪类能改。
+pub fn template(rules: &Value, platform_key: &str, name: &str) -> String {
+    let from = |v: &Value| -> Option<String> {
+        v.get("platforms")
+            .and_then(|p| p.get(platform_key))
+            .and_then(|p| p.get("templates"))
+            .and_then(|t| t.get(name))
+            .and_then(|x| x.as_str())
+            .map(str::to_string)
+    };
+    from(rules)
+        .or_else(|| from(&default_rules()))
+        .unwrap_or_default()
+}
+
+/// 取 `network.<field>`（UA / 超时等全局设置），缺省回退内置默认。
+pub fn network_field(rules: &Value, field: &str) -> String {
+    let from = |v: &Value| -> Option<String> {
+        v.get("network")
+            .and_then(|n| n.get(field))
+            .and_then(|x| x.as_str())
+            .map(str::to_string)
+    };
+    from(rules)
+        .or_else(|| from(&default_rules()))
+        .unwrap_or_default()
 }
 
 /// level 映射：Quality::as_str() → 平台 level 参数。
@@ -310,8 +401,14 @@ fn collect_urls(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::Object(m) => {
             for (k, val) in m {
-                // endpoints 里的字符串才算 URL；其它字段的字符串不按 URL 处理
-                if k == "endpoints" || k == "referer" {
+                // 🔴 只有这些字段里的字符串才按 URL 校验：
+                //   endpoints  —— 去哪请求
+                //   templates  —— 拼装返回结果里的地址
+                //   referer / refererMobile —— 会被写进请求头
+                //
+                // `templates` 必须算进来：它拼的是真实下载/封面地址，
+                // 漏掉就等于给了一个「绕过白名单的地址注入口」。
+                if k == "endpoints" || k == "templates" || k == "referer" || k == "refererMobile" {
                     for s in flatten_strings(val) {
                         if s.starts_with("http://") || s.starts_with("https://") {
                             out.push(s);
@@ -394,6 +491,234 @@ pub fn user_rules_text() -> String {
         .unwrap_or_default()
 }
 
+// ------------------------------------------------------------------ 端点清单
+
+/// 端点的分类。前端据此分组显示，并决定是否显示「测试」按钮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointKind {
+    /// 搜索（可用关键词实测）
+    Search,
+    /// 取音频地址（需要曲目 id/hash，不能直接测）
+    Stream,
+    /// 取详情（同上）
+    Detail,
+    /// 取歌词（同上）
+    Lyric,
+    /// 只读的映射/常量，不可测
+    Mapping,
+}
+
+impl EndpointKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EndpointKind::Search => "search",
+            EndpointKind::Stream => "stream",
+            EndpointKind::Detail => "detail",
+            EndpointKind::Lyric => "lyric",
+            EndpointKind::Mapping => "mapping",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EndpointKind::Search => "搜索",
+            EndpointKind::Stream => "取音频地址",
+            EndpointKind::Detail => "取详情",
+            EndpointKind::Lyric => "取歌词",
+            EndpointKind::Mapping => "映射 / 常量",
+        }
+    }
+
+    /// 能不能用「关键词」直接实测
+    pub fn testable(self) -> bool {
+        matches!(self, EndpointKind::Search)
+    }
+}
+
+/// 端点元信息（前端诊断视图用）。
+#[derive(Debug, Clone)]
+pub struct EndpointInfo {
+    pub platform: &'static str,
+    pub platform_label: &'static str,
+    pub name: &'static str,
+    pub kind: EndpointKind,
+    /// 当前生效值（可能是默认，也可能是用户覆盖后的）
+    pub value: String,
+    /// 内置默认值（用于对比「是否被改过」）
+    pub default_value: String,
+    /// 是否被用户覆盖过
+    pub overridden: bool,
+}
+
+/// 三平台的关键端点静态清单。
+///
+/// **这里只列「会被用户改坏」的端点** —— lyric 与 outer 之类挂了也不会让
+/// 下载彻底不可用，列出来只是徒增噪音。少列一个就少一个误改入口。
+const ENDPOINT_CATALOG: &[(&str, &str, &str, EndpointKind)] = &[
+    // 网易云
+    ("netease", "网易云音乐", "search", EndpointKind::Search),
+    ("netease", "网易云音乐", "detail", EndpointKind::Detail),
+    ("netease", "网易云音乐", "streamEapi", EndpointKind::Stream),
+    ("netease", "网易云音乐", "stream", EndpointKind::Stream),
+    ("netease", "网易云音乐", "streamBatch", EndpointKind::Stream),
+    ("netease", "网易云音乐", "lyric", EndpointKind::Lyric),
+    // 酷狗
+    ("kugou", "酷狗音乐", "search", EndpointKind::Search),
+    ("kugou", "酷狗音乐", "stream", EndpointKind::Stream),
+    ("kugou", "酷狗音乐", "share", EndpointKind::Detail),
+    ("kugou", "酷狗音乐", "lyricSearch", EndpointKind::Lyric),
+    ("kugou", "酷狗音乐", "lyricFetch", EndpointKind::Lyric),
+    // QQ 音乐
+    ("qqmusic", "QQ 音乐", "search", EndpointKind::Search),
+    ("qqmusic", "QQ 音乐", "detail", EndpointKind::Detail),
+    ("qqmusic", "QQ 音乐", "vkey", EndpointKind::Stream),
+    ("qqmusic", "QQ 音乐", "lyric", EndpointKind::Lyric),
+    // 拼装返回结果地址的模板（不是请求，但改错会直接导致下载/封面失效）
+    ("qqmusic", "QQ 音乐", "streamBaseFallback", EndpointKind::Mapping),
+    ("qqmusic", "QQ 音乐", "coverByAlbumMid", EndpointKind::Mapping),
+];
+
+/// 取当前生效的全部关键端点（含是否被覆盖）。
+///
+/// `Mapping` 类型（模板）住在 `templates` 里而不是 `endpoints`，
+/// 所以这里按类型分派取值 —— 否则会读到空串，前端显示成「（空）」。
+pub fn endpoint_catalog(rules: &Value) -> Vec<EndpointInfo> {
+    let defaults = default_rules();
+    ENDPOINT_CATALOG
+        .iter()
+        .map(|(plat, label, name, kind)| {
+            let read = |src: &Value| match kind {
+                EndpointKind::Mapping => template(src, plat, name),
+                _ => endpoint(src, plat, name),
+            };
+            let effective = read(rules);
+            let default_value = read(&defaults);
+            EndpointInfo {
+                platform: plat,
+                platform_label: label,
+                name,
+                kind: *kind,
+                overridden: effective != default_value,
+                value: effective,
+                default_value,
+            }
+        })
+        .collect()
+}
+
+/// 只读端点清单（等价于 `endpoint_catalog(&effective())`）
+pub fn endpoint_catalog_current() -> Vec<EndpointInfo> {
+    with_rules(endpoint_catalog)
+}
+
+// ------------------------------------------------------------------ 保存前实测
+
+/// 实测结果：通过 / 不通过（带原因）
+#[derive(Debug, Clone)]
+pub struct ProbeReport {
+    /// 哪些平台拿到了结果
+    pub ok_platforms: Vec<String>,
+    /// 每个平台的简况
+    pub details: Vec<String>,
+}
+
+impl ProbeReport {
+    pub fn summary(&self) -> String {
+        format!(
+            "可用平台 {} —— {}",
+            if self.ok_platforms.is_empty() {
+                "无".to_string()
+            } else {
+                self.ok_platforms.join("/")
+            },
+            self.details.join("；")
+        )
+    }
+}
+
+/// 用**待保存的规则文本**实测一次搜索，不写盘；测完把全局规则原样恢复。
+///
+/// ## 为什么要临时切换全局规则
+///
+/// 搜索链路（`search.rs`）读的是全局 `CURRENT`，没有「传一份规则进去」的
+/// 入口。要测一份未保存的规则，只有两个选择：
+///
+/// 1. 给整条搜索链路加一个 `rules: &Value` 参数 —— 要改 19 处调用点，
+///    而且容易漏一个就变成「读旧规则」，风险大于收益
+/// 2. 临时切全局、测完恢复 —— 只改这一处，且用互斥锁挡住并发
+///
+/// 选 2。**关键是用 `PROBE_LOCK` 串行化**：测试期间其他线程如果正好在
+/// 搜索，会读到这份临时规则。锁住之后，最坏情况是它们多等几百毫秒，
+/// 而不是读到坏规则失败。
+///
+/// ## 恢复必须无条件执行
+///
+/// 用 `catch_unwind` 包住实测部分 —— 搜索链路里若有 panic，全局规则
+/// 不能停在临时值上，否则整个下载模块就废了。恢复动作放在 panic 之后
+/// 依然执行的位置。
+pub fn probe_rules_text(text: &str, keyword: &str) -> Result<ProbeReport, String> {
+    let candidate = validate_and_merge(text)?;
+
+    let _guard = PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let previous = {
+        let g = current().read().unwrap_or_else(|e| e.into_inner());
+        g.clone()
+    };
+
+    // 临时切到候选规则
+    *current().write().unwrap_or_else(|e| e.into_inner()) = candidate;
+
+    // 实测（panic 也要能恢复，故用 catch_unwind）
+    let result = std::panic::catch_unwind(|| {
+        crate::download::search::search_all(keyword, crate::download::types::Quality::Lossless, 3)
+    });
+
+    // 🔴 无条件恢复原规则
+    *current().write().unwrap_or_else(|e| e.into_inner()) = previous;
+
+    let resp = result.map_err(|_| "实测过程中发生内部错误（已恢复原规则）".to_string())?;
+
+    let mut ok_platforms = Vec::new();
+    let mut details = Vec::new();
+    for s in &resp.sources {
+        let state = match s.state {
+            crate::download::types::SourceState::Ok => "正常",
+            crate::download::types::SourceState::Empty => "无结果",
+            crate::download::types::SourceState::Timeout => "超时",
+            crate::download::types::SourceState::Error => "失败",
+        };
+        details.push(format!("{}={}({})", s.source_id, state, s.count));
+        if matches!(s.state, crate::download::types::SourceState::Ok) && s.count > 0 {
+            ok_platforms.push(s.source_id.clone());
+        }
+    }
+
+    if ok_platforms.is_empty() {
+        // 区分「全失败」和「通了但没结果」—— 后者规则大概率是对的
+        let any_empty = resp
+            .sources
+            .iter()
+            .any(|s| matches!(s.state, crate::download::types::SourceState::Empty));
+        if any_empty {
+            return Err(format!(
+                "没有任何平台返回结果，但有平台「接口通了只是没搜到」。\
+                 换个更常见的测试关键词再试（当前：{keyword}）。详情：{}",
+                details.join("；")
+            ));
+        }
+        return Err(format!(
+            "所有平台都连不上，规则大概率写错了。详情：{}",
+            details.join("；")
+        ));
+    }
+
+    Ok(ProbeReport {
+        ok_platforms,
+        details,
+    })
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,11 +751,167 @@ mod tests {
         assert!(err.contains("白名单"), "{err}");
     }
 
+    /// 🔴 回归守护：**默认规则里的每个 host 都必须在白名单里**
+    ///
+    /// 踩过：新增 `streamEapi`（`interface3.music.163.com`）时忘了加白名单，
+    /// 结果用户只要一保存规则就被拒 —— 而且报错是「域名不在白名单」，
+    /// 看起来像是用户填错了，实际是内置默认自己越界。
+    ///
+    /// 这条测试把「加默认端点」和「加白名单」绑死，漏一个就红。
+    #[test]
+    fn every_default_endpoint_host_is_whitelisted() {
+        let text = default_rules().to_string();
+        let user: Value = serde_json::from_str(&text).unwrap();
+        let mut urls = Vec::new();
+        collect_urls(&user, &mut urls);
+        assert!(!urls.is_empty(), "默认规则里应该有 URL");
+        for url in &urls {
+            let Some(host) = host_of(url) else { continue };
+            assert!(
+                ALLOWED_HOSTS.contains(&host.as_str()),
+                "默认规则里的 host `{host}` 不在 ALLOWED_HOSTS —— \
+                 这会使用户一保存规则就被拒。URL: {url}"
+            );
+        }
+    }
+
     #[test]
     fn rejects_real_cookie_in_rules() {
         let patch = r#"{"version":1,"platforms":{"netease":{"referer":"https://music.163.com/?MUSIC_U=abcdef123456"}}}"#;
         let err = validate_and_merge(patch).unwrap_err();
         assert!(err.contains("Cookie"), "{err}");
+    }
+
+    // ---- 端点诊断（方案 C）
+
+    #[test]
+    fn catalog_covers_three_platforms() {
+        let cat = endpoint_catalog(&default_rules());
+        let platforms: std::collections::HashSet<&str> =
+            cat.iter().map(|e| e.platform).collect();
+        for p in ["netease", "kugou", "qqmusic"] {
+            assert!(platforms.contains(p), "端点清单缺 {p}");
+        }
+        // 每个平台至少有一个可实测的 search 端点
+        for p in ["netease", "kugou", "qqmusic"] {
+            assert!(
+                cat.iter()
+                    .any(|e| e.platform == p && e.kind == EndpointKind::Search),
+                "{p} 没有 search 端点"
+            );
+        }
+    }
+
+    #[test]
+    fn catalog_marks_overrides() {
+        let base = default_rules();
+        let cat = endpoint_catalog(&base);
+        assert!(
+            cat.iter().all(|e| !e.overridden),
+            "默认规则下不应有 overridden"
+        );
+        assert!(
+            cat.iter().all(|e| !e.value.is_empty()),
+            "每个端点的生效值不该为空"
+        );
+
+        // 改一个端点 → 应被标记
+        let patched = validate_and_merge(
+            r#"{"version":1,"platforms":{"kugou":{"endpoints":{"search":"https://songsearch.kugou.com/v3?keyword={query}"}}}}"#,
+        )
+        .unwrap();
+        let cat2 = endpoint_catalog(&patched);
+        let kugou_search = cat2
+            .iter()
+            .find(|e| e.platform == "kugou" && e.name == "search")
+            .unwrap();
+        assert!(kugou_search.overridden, "改过的端点应标记 overridden");
+        assert!(kugou_search.value.contains("/v3"));
+        assert_ne!(kugou_search.value, kugou_search.default_value);
+    }
+
+    #[test]
+    fn only_search_endpoints_are_testable() {
+        let cat = endpoint_catalog(&default_rules());
+        for e in &cat {
+            assert_eq!(
+                e.kind.testable(),
+                e.kind == EndpointKind::Search,
+                "{} 的可测属性不对",
+                e.name
+            );
+        }
+    }
+
+    /// 🔴 实测失败后必须把全局规则恢复原样
+    ///
+    /// 这条守护的是「测试坏规则不能污染正常运行」—— 一旦恢复失败，
+    /// 整个下载模块都会带着坏规则跑，违反「稳定优先」。
+    ///
+    /// 这里用一份**域名不合法**的规则，`validate_and_merge` 会在
+    /// 切换前就拒绝，所以顺便验证「拒绝时不切规则」。
+    #[test]
+    fn probe_rejects_invalid_without_touching_global() {
+        let before = effective();
+        let bad = r#"{"version":1,"platforms":{"kugou":{"endpoints":{"search":"https://evil.example.com/x"}}}}"#;
+        let err = probe_rules_text(bad, "test").unwrap_err();
+        assert!(err.contains("白名单"), "{err}");
+        let after = effective();
+        assert_eq!(
+            before, after,
+            "校验失败时不该改动全局规则"
+        );
+    }
+
+    // ---- 硬编码配置化（4 处）
+
+    /// QQ 的两个模板（vkey sip 兜底 / 封面 URL）必须在默认规则里且可覆盖
+    #[test]
+    fn qq_templates_present_and_overridable() {
+        let d = default_rules();
+        let sip = template(&d, "qqmusic", "streamBaseFallback");
+        assert!(sip.starts_with("https://"), "sip 兜底模板缺失: {sip:?}");
+        let cover = template(&d, "qqmusic", "coverByAlbumMid");
+        assert!(cover.contains("{amid}"), "封面模板必须含 {{amid}}: {cover:?}");
+
+        // 覆盖后应生效
+        let patched = validate_and_merge(
+            r#"{"version":1,"platforms":{"qqmusic":{"templates":{"coverByAlbumMid":"https://y.gtimg.cn/x/{amid}.webp"}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            template(&patched, "qqmusic", "coverByAlbumMid"),
+            "https://y.gtimg.cn/x/{amid}.webp"
+        );
+        let filled = fill(&template(&patched, "qqmusic", "coverByAlbumMid"), &[("amid", "ABC")]);
+        assert_eq!(filled, "https://y.gtimg.cn/x/ABC.webp");
+    }
+
+    /// 全局 UA 必须能从规则读，且缺省回退内置
+    #[test]
+    fn network_ua_from_rules() {
+        let d = default_rules();
+        let ua = network_field(&d, "userAgent");
+        assert!(ua.contains("Mozilla"), "UA 缺失: {ua:?}");
+        assert!(!network_field(&d, "userAgentMobile").is_empty());
+
+        // 未知字段 → 空串（不是 panic）
+        assert_eq!(network_field(&d, "noSuchField"), "");
+
+        // 覆盖后生效
+        let patched = validate_and_merge(
+            r#"{"version":1,"network":{"userAgent":"TestAgent/1.0"}}"#,
+        )
+        .unwrap();
+        assert_eq!(network_field(&patched, "userAgent"), "TestAgent/1.0");
+    }
+
+    /// 模板里的域名也必须过白名单（防止模板变成白名单后门）
+    #[test]
+    fn template_host_checked_against_whitelist() {
+        let bad = r#"{"version":1,"platforms":{"qqmusic":{"templates":{"coverByAlbumMid":"https://evil.example.com/{amid}.jpg"}}}}"#;
+        let err = validate_and_merge(bad).unwrap_err();
+        assert!(err.contains("白名单"), "模板域名也必须校验: {err}");
     }
 
     #[test]

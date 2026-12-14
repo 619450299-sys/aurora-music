@@ -214,6 +214,15 @@
         <span class="be-text">推门而入</span>
         <span class="be-sub">Enter Aurora</span>
       </button>
+
+      <!--
+        跳过提示。
+        🔴 幕布本身已经绑了点击跳过（点任意处都会 leave），只是之前**没告诉用户**。
+           这行字只负责"说一声"，本身 pointer-events: none —— 不拦截点击，
+           点击直接穿透到幕布，行为与加这行字之前完全一致。
+           用 position: absolute 脱离 flex 流，不会把上面的内容挤动。
+      -->
+      <p class="boot-skip-hint">点击任意处跳过开场动画</p>
     </div>
 
     <script>
@@ -607,6 +616,40 @@
         opacity: 0.55;
         cursor: not-allowed;
         filter: grayscale(0.25);
+      }
+
+      /* ---------------- 跳过提示 ---------------- */
+      /*
+        底部一行小字，告诉用户「点哪都能跳过」。
+        原本只有那个大按钮能点，用户以为点别处也行 —— 这行字补上说明。
+
+        pointer-events: none 让它不拦事件（点击穿透到 document 的监听）。
+        position: absolute 脱离 flex 流，不会把上面的内容挤动。
+
+        字号 15px：比欢迎语（14px）稍大一点，「稍微大点」的要求。
+        半透明灰：不抢开场视觉，但能被注意到。
+      */
+      .boot-skip-hint {
+        position: absolute;
+        left: 50%;
+        bottom: 42px;
+        transform: translateX(-50%);
+        margin: 0;
+        font-size: 15px;
+        font-weight: 500;
+        letter-spacing: 0.14em;
+        /* 0.5 太淡，在浅色幕布上几乎看不见（截图实拍）—— 抬到 0.72，
+           既能看清"可以点"，又不至于抢掉中央的品牌视觉 */
+        color: rgba(94, 100, 117, 0.72);
+        white-space: nowrap;
+        pointer-events: none;
+        user-select: none;
+        /* 淡入比开场动画晚一点出现，别一开始就抢注意力 */
+        animation: skipHintIn 0.9s ease 1.2s both;
+      }
+      @keyframes skipHintIn {
+        from { opacity: 0; transform: translateX(-50%) translateY(6px); }
+        to   { opacity: 1; transform: translateX(-50%) translateY(0); }
       }
 
       .be-text {

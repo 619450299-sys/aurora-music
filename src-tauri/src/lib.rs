@@ -15,7 +15,7 @@ mod shutdown;
 mod state;
 
 use state::AppState;
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -43,8 +43,26 @@ pub fn run() {
                 .unwrap_or_else(|_| std::path::PathBuf::from("."));
             let st = AppState::load(dir);
             logger::init(&st.dir);
-            // 嗅探规则：用户覆盖优先，校验失败自动回退默认（写日志）
+            // 嗅探规则：用户手改 > 远端下发 > 内置默认，校验失败自动回退（写日志）
             download::rules::init(&st.dir);
+            // L1 规则热更新：后台线程拉一次（延迟 3s，不抢启动带宽）。
+            // 🔴 公钥未配置时直接返回；任何失败都静默降级用本地规则，
+            //    绝不影响播放与下载 —— 见 rulesync 模块头部的三道闸门说明。
+            download::rulesync::spawn_background_sync(st.dir.clone());
+            // L2 版本检查：延迟 6 秒查一次，有新版本通过事件通知前端弹提示。
+            // 🔴 只提示不安装 —— 见 updatecheck 模块头部说明。
+            {
+                let handle = app.handle().clone();
+                download::updatecheck::spawn_background_check(move |r| {
+                    use download::updatecheck::CheckResult;
+                    if let CheckResult::Update { .. } = r {
+                        let _ = handle.emit(
+                            "update-available",
+                            commands::update_result_json(r),
+                        );
+                    }
+                });
+            }
             native_playback::init(app.handle());
             // 下载队列：注入 AppHandle 并起常驻调度线程
             st.downloads.set_app(app.handle().clone());
@@ -126,6 +144,7 @@ pub fn run() {
             commands::delete_playlist,
             commands::add_to_playlist,
             commands::remove_from_playlist,
+            commands::reorder_songs,
             commands::read_lyrics,
             commands::find_lyric,
             commands::analyze_energy,
@@ -139,10 +158,14 @@ pub fn run() {
             commands::save_lyrics_geometry,
             commands::quit_app,
             commands::sniffer_rules_get,
+            commands::sniffer_endpoints,
+            commands::sniffer_diagnose,
             commands::sniffer_rules_validate,
             commands::sniffer_rules_set,
             commands::sniffer_rules_reset,
             commands::sniffer_rules_test,
+            commands::update_check,
+            commands::app_version,
             commands::resolve_link,
             commands::music_search,
             commands::open_external,
@@ -204,13 +227,38 @@ pub fn run() {
                 return;
             }
             match event {
-                WindowEvent::CloseRequested { .. } => {
+                WindowEvent::CloseRequested { api, .. } => {
                     let app = window.app_handle().clone();
-                    // 不能在事件回调里同步 destroy/exit（会和事件循环互锁），
-                    // 丢到线程里走统一的退出入口。
+                    crate::logger::log("[退出] 收到 CloseRequested，已拦截等待前端 flush");
+
+                    // 🔴 先拦下来，让前端有机会把防抖中的设置写盘。
+                    //
+                    //    `settings.set()` 有 320ms 尾随防抖（拖滑块时避免
+                    //    频繁写盘）。Alt+F4 / 任务栏关闭 / 系统关机走的是
+                    //    这条 CloseRequested 直通路径 —— 以前这里直接
+                    //    request_quit，防抖里还没落盘的那一次改动就丢了
+                    //    （音量、窗口尺寸、刚点的开关）。
+                    //
+                    //    现在：prevent_close → 通知前端 → 前端 flush 完
+                    //    调 `quit_app` 走统一退出入口。
+                    //
+                    //    ⚠️ 必须有兜底：前端若已崩溃/无响应，事件发出去也
+                    //    没人处理，窗口就永远关不掉。所以同时起一个
+                    //    看门狗线程，超时后无条件退出。
+                    api.prevent_close();
+                    let _ = app.emit("app-close-requested", ());
+                    crate::logger::log("[退出] 已通知前端写盘");
+
+                    let handle = app.clone();
                     let _ = std::thread::Builder::new()
-                        .name("aurora-close-requested".into())
-                        .spawn(move || shutdown::request_quit(&app, "主窗口 CloseRequested"));
+                        .name("aurora-close-watchdog".into())
+                        .spawn(move || {
+                            // 给前端 800ms 完成 flush + quit；超时就直接退
+                            // （设置写盘是内存→文件的毫秒级操作，
+                            //   800ms 足够，也给 IPC 往返留余量）
+                            std::thread::sleep(std::time::Duration::from_millis(800));
+                            shutdown::request_quit(&handle, "主窗口 CloseRequested（前端未响应，看门狗）");
+                        });
                 }
                 WindowEvent::Destroyed => {
                     // 兜底：万一 CloseRequested 没来（WM_CLOSE 直接销毁），

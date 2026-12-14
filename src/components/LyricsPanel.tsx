@@ -56,7 +56,7 @@ export function LyricsPanel({ className }: { className?: string }) {
    */
   const cover = useLocalCover(song?.filepath);
   const fluidOn = Boolean(settings.get("lyricFluidBackdrop", true));
-  const fluidIntensity = Number(settings.get("lyricFluidIntensity", 100)) || 100;
+  const fluidIntensity = Number(settings.get("lyricFluidIntensity", 60)) || 60;
   // 字号档位：0=小 1=中 2=大，默认最小档（和改动前一致）
   const fontStep = Math.min(
     2,

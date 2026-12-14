@@ -73,13 +73,14 @@ const settings = {
   lyricOpacity: 70,
   lyricAlign: "center",
   lyricFluidBackdrop: true,
-  lyricFluidIntensity: 100,
+  lyricFluidIntensity: 60,
   lastSongId: "s1",
 };
 
 const snapshot = (): Snapshot => ({
-  songs,
-  // 每次返回新数组：zustand 用 Object.is 比较引用，同一引用不会触发重渲染
+  // 每次返回新数组：zustand 用 Object.is 比较引用，同一引用不会触发重渲染。
+  // （songs 也一样 —— reorderSongs 原地排序后必须换引用，否则界面不刷新）
+  songs: [...songs],
   playlists: [...playlists],
   currentId: LIBRARY_ID,
   settings,
@@ -120,6 +121,35 @@ export const api = {
   deletePlaylist: async () => snapshot(),
   addToPlaylist: async () => snapshot(),
   removeFromPlaylist: async () => snapshot(),
+  // 预览里真的重排，便于验证拖拽排序（与后端同语义：只改顺序、不丢歌）
+  reorderSongs: async (dirId?: string, songIds?: string[]) => {
+    if (Array.isArray(songIds)) {
+      const ids = songIds.slice();
+      if (!dirId || dirId === LIBRARY_ID) {
+        songs.sort((a, b) => {
+          const ia = ids.indexOf(a.id);
+          const ib = ids.indexOf(b.id);
+          if (ia === -1 && ib === -1) return 0;
+          if (ia === -1) return 1;
+          if (ib === -1) return -1;
+          return ia - ib;
+        });
+      } else {
+        const pl = playlists.find((p) => p.id === dirId);
+        if (pl) {
+          pl.songIds.sort((a, b) => {
+            const ia = ids.indexOf(a);
+            const ib = ids.indexOf(b);
+            if (ia === -1 && ib === -1) return 0;
+            if (ia === -1) return 1;
+            if (ib === -1) return -1;
+            return ia - ib;
+          });
+        }
+      }
+    }
+    return snapshot();
+  },
   // 按路径返回不同内容，便于验证「关联歌词」是否真的换了来源
   readLyrics: async (path: string) => {
     await wait(80);
@@ -310,10 +340,38 @@ export const api = {
     default: {},
     valid: true,
   }),
+  // 端点清单：给几个假端点，够驱动 UI 布局即可
+  snifferEndpoints: async () => ({
+    endpoints: [
+      { platform: "netease", platformLabel: "网易云音乐", name: "search", kind: "search", kindLabel: "搜索", testable: true, value: "https://music.163.com/api/search/get", defaultValue: "https://music.163.com/api/search/get", overridden: false },
+      { platform: "netease", platformLabel: "网易云音乐", name: "streamEapi", kind: "stream", kindLabel: "取音频地址", testable: false, value: "https://interface3.music.163.com/eapi/song/enhance/player/url/v1", defaultValue: "https://interface3.music.163.com/eapi/song/enhance/player/url/v1", overridden: false },
+      { platform: "kugou", platformLabel: "酷狗音乐", name: "search", kind: "search", kindLabel: "搜索", testable: true, value: "https://songsearch.kugou.com/song_search_v2", defaultValue: "https://songsearch.kugou.com/song_search_v2", overridden: false },
+      { platform: "qqmusic", platformLabel: "QQ 音乐", name: "search", kind: "search", kindLabel: "搜索", testable: true, value: "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg", defaultValue: "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg", overridden: false },
+    ],
+  }),
+  // 一键诊断：预览返回「搜索正常」这一档
+  snifferDiagnose: async (probeKeyword?: string) => ({
+    keyword: probeKeyword || "周杰伦",
+    layer: "search-ok" as const,
+    verdict: "[预览] 接口地址正常，搜索能拿到结果。",
+    hint: "如果下载拿不到音频，通常是：① 没登录 ② 需要会员 ③ 该平台没版权。",
+    platforms: [
+      { sourceId: "netease", sourceName: "网易云音乐", state: "ok" as const, stateLabel: "搜索正常", count: 3, elapsedMs: 412, message: "" },
+      { sourceId: "kugou", sourceName: "酷狗音乐", state: "ok" as const, stateLabel: "搜索正常", count: 3, elapsedMs: 176, message: "" },
+      { sourceId: "qqmusic", sourceName: "QQ 音乐", state: "ok" as const, stateLabel: "搜索正常", count: 3, elapsedMs: 168, message: "" },
+    ],
+    report: "[预览] 诊断报告",
+    okCount: 3,
+    emptyCount: 0,
+    failCount: 0,
+  }),
   snifferRulesValidate: async () => ({ ok: true, errors: [] }),
   snifferRulesSet: async () => true,
   snifferRulesReset: async () => true,
   snifferRulesTest: async (platform: string) => `[预览] ${platform} 不支持实际探测`,
+  // 版本检查：预览返回「已是最新」，不弹提示（避免预览界面出现假更新）
+  updateCheck: async () => ({ check: "up-to-date" as const, current: "2.0.0" }),
+  appVersion: async () => "2.0.0",
   // ---- 网络导入（预览用假数据：只驱动 UI，不落盘）----
   resolveLink: async (): Promise<RemoteSong> => ({
     platform: "netease",

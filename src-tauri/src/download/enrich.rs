@@ -436,14 +436,25 @@ pub fn embed_cover(
     tagging::write_cover_only(audio_path, &cover)
 }
 
-/// 各平台封面 CDN 认的 Referer
+/// 各平台封面 CDN 认的 Referer。
+///
+/// 从规则读（与各 adapter 用同一个 `referer` 字段）—— 避免这里和
+/// adapter 里的 referer 出现两份值不一致。空串表示该平台没配。
 fn platform_referer(source_id: &str) -> String {
-    match source_id {
-        "netease" => "https://music.163.com/".into(),
-        "kugou" => "https://www.kugou.com/".into(),
-        "qqmusic" => "https://y.qq.com/".into(),
-        _ => String::new(),
-    }
+    crate::download::rules::with_rules(|r| {
+        let v = crate::download::rules::string_field(r, source_id, "referer");
+        if v.is_empty() {
+            // 规则里没配这个平台（比如未知 id）→ 走内置兜底
+            match source_id {
+                "netease" => "https://music.163.com/".into(),
+                "kugou" => "https://www.kugou.com/".into(),
+                "qqmusic" => "https://y.qq.com/".into(),
+                _ => String::new(),
+            }
+        } else {
+            v
+        }
+    })
 }
 
 /// 一次性取歌词原文（写 `.lrc` 用）

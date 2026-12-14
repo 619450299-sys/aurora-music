@@ -10,10 +10,15 @@
  *   - `native_start(..., exclusive)` ← 后端加了参数，前端没补 → 静默失效
  *   - `exclusiveOutput` 只存在前端设置里 → 后端内存标志重启即丢
  *
- * 所以有了这个脚本。它做三件事：
+ * 所以有了这个脚本。它做四件事：
  *   1. 从 `src-tauri/src/**` 抽出所有 `#[tauri::command] pub fn NAME(参数)`
  *   2. 从 `src/lib/api.ts` 抽出所有 `invoke("<name>", { ... })` 的键
  *   3. 比对：命令名是否都存在、参数名是否一一对应
+ *   4. 比对：前端调用的命令是否都注册进了 `invoke_handler`
+ *
+ * 第 4 条是后补的。踩过的坑：`sniffer_endpoints` 函数写好了、api.ts 也写了，
+ * 但忘了加进 `lib.rs` 的 `invoke_handler!`，运行时直接报
+ * `Command sniffer_endpoints not found` —— 编译期完全看不出来。
  *
  * 用法：`node scripts/check-contract.mjs`
  * 退出码非 0 说明契约破了，不要打包。
@@ -24,6 +29,7 @@ import { join, relative } from "node:path";
 const ROOT = process.cwd();
 const RUST_DIR = join(ROOT, "src-tauri", "src");
 const API_FILE = join(ROOT, "src", "lib", "api.ts");
+const LIB_FILE = join(ROOT, "src-tauri", "src", "lib.rs");
 
 /** 递归收集 .rs 文件 */
 function walk(dir, out = []) {
@@ -146,8 +152,40 @@ function splitTopLevel(s) {
   return parts;
 }
 
+/**
+ * 从 `lib.rs` 的 `invoke_handler` 抽出已注册的命令名。
+ *
+ * Tauri 2 的写法：
+ *   tauri::generate_handler![
+ *       commands::foo,
+ *       commands::bar,
+ *   ]
+ *
+ * 没注册的命令函数**能编译通过**，但运行时 invoke 会报
+ * `Command xxx not found`。这条检查专门挡这种情况。
+ */
+function parseRegisteredCommands() {
+  const registered = new Set();
+  let src;
+  try {
+    src = readFileSync(LIB_FILE, "utf8");
+  } catch {
+    return registered;
+  }
+  // 截取 generate_handler! [ ... ] 的区间
+  const block = src.match(/generate_handler!\s*\[([\s\S]*?)\]/);
+  if (!block) return registered;
+  const re = /([A-Za-z_][A-Za-z0-9_]*)\s*::\s*([A-Za-z_][A-Za-z0-9_]*)/g;
+  let m;
+  while ((m = re.exec(block[1]))) {
+    registered.add(m[2]); // 取 `module::fn` 里的 fn
+  }
+  return registered;
+}
+
 const rust = parseRustCommands();
 const fe = parseFrontendCalls();
+const registered = parseRegisteredCommands();
 
 let broken = 0;
 
@@ -179,8 +217,23 @@ for (const [name, keys] of fe) {
   }
 }
 
+// 3. 前端调用的命令必须注册进 invoke_handler
+//    函数写了、api.ts 也写了，但忘了登记 → 运行时报 Command not found
+if (registered.size === 0) {
+  console.error("⚠ 没能从 lib.rs 解析出 invoke_handler 注册列表，跳过第 3 项检查");
+} else {
+  for (const name of fe.keys()) {
+    if (!registered.has(name)) {
+      console.error(
+        `✗ ${name}: 前端在调用，但没注册进 lib.rs 的 invoke_handler（运行时会报 Command not found）`
+      );
+      broken++;
+    }
+  }
+}
+
 console.log(
-  `\n检查了 ${rust.size} 个后端命令、${fe.size} 个前端调用。`
+  `\n检查了 ${rust.size} 个后端命令、${fe.size} 个前端调用、${registered.size} 个已注册命令。`
 );
 if (broken) {
   console.error(`发现 ${broken} 处契约不一致。\n`);

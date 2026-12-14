@@ -11,21 +11,28 @@
 //! | `jobs`     | 单个任务的执行流程（含音质降级、后处理） |
 //! | `manager`  | 并发 worker、重试调度、事件回推 |
 //! | `tagging`  | lofty 标签 / 封面读写 |
+//! | `probe`    | 传输前探测：5 级扩展名推断 + 错误页识别 |
+//! | `quality`  | 落盘后判定：真假无损（码率 / STREAMINFO） |
 //!
 //! **与播放管线完全解耦**：这里不 import `crate::audio`，也不碰 cpal / 解码线程。
 //! 播放器要的元数据由 `tagging` 独立提供。
 
 pub mod adapters;
 pub mod credential;
+pub mod eapi;
 pub mod enrich;
 pub mod http;
 pub mod jobs;
 pub mod manager;
+pub mod probe;
+pub mod quality;
 pub mod rules;
+pub mod rulesync;
 pub mod search;
 pub mod tagging;
 pub mod tasks;
 pub mod types;
+pub mod updatecheck;
 
 pub use manager::DownloadManager;
 pub use credential::{

@@ -32,3 +32,15 @@ generated-images/
 
 # 设计软件工程文件（二进制，不入库）
 *.miora
+
+# 规则签名私钥（正常放项目外，这里再兜一层）
+*.pem
+rules-private*
+
+# 规则文件只作为 Release 附件上传，不进仓库：
+# 进仓库会让「源规则」和「发布规则」出现两份，容易签错版本
+sniffer-rules.json
+sniffer-rules.json.sig
+
+# 版本一致性检查的构建标记（本机状态，不该提交）
+src-tauri/.version-stamp

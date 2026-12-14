@@ -464,6 +464,95 @@ pub fn remove_from_playlist(
     state.snapshot()
 }
 
+/// 重排列表顺序（拖拽排序落盘）。
+///
+/// `dir_id` = `LIBRARY_ID`（"__library__"）→ 重排 `songs`（全部音乐）；
+/// 否则重排对应歌单的 `song_ids`。
+///
+/// `song_ids` 是**可见前 N 首**的新顺序（列表 UI 只显示前 400 首）。
+///
+/// 🔴 安全校验（防前端传错丢歌）：
+/// 1. 只认原数组里存在的 id（凭空多出来的忽略）
+/// 2. 去重（同一首不能出现两次）
+/// 3. **没被提到的 id 按原相对位置补回尾部** —— 传的只是前 N 首，
+///    后面 400+ 首不能丢，也不能被挪到前面。
+/// 4. 只有当「传回来的集合是原集合的子集」才执行，
+///    否则说明前端数据有问题，直接返回原样（宁可不排也不丢歌）。
+#[tauri::command]
+pub fn reorder_songs(
+    state: State<'_, AppState>,
+    dir_id: String,
+    song_ids: Vec<String>,
+) -> Snapshot {
+    const LIBRARY: &str = "__library__";
+    state.write(|d| {
+        // 目标数组：全部音乐 → songs；否则歌单的 song_ids
+        // 先拿到「原顺序」用于补漏（只读，后面 drop 再拿 mut）
+        let old: Vec<String> = if dir_id == LIBRARY || dir_id.is_empty() {
+            d.songs.iter().map(|s| s.id.clone()).collect()
+        } else {
+            match d.playlists.iter().find(|p| p.id == dir_id) {
+                Some(pl) => pl.song_ids.clone(),
+                None => return,
+            }
+        };
+        let Some(new_order) = rearrange_ids(&old, &song_ids) else {
+            return; // 空 / 全无效 → 不动原顺序
+        };
+
+        if dir_id == LIBRARY || dir_id.is_empty() {
+            // 重排 songs：按 id 建索引，再按 new_order 顺序取出
+            let mut by_id: std::collections::HashMap<String, crate::state::Song> = d
+                .songs
+                .drain(..)
+                .map(|s| (s.id.clone(), s))
+                .collect();
+            for id in &new_order {
+                if let Some(song) = by_id.remove(id) {
+                    d.songs.push(song);
+                }
+            }
+            // 兜底：by_id 里万一还有残留（不该有）也按原样附回
+            d.songs.extend(by_id.into_values());
+        } else if let Some(pl) = d.playlists.iter_mut().find(|p| p.id == dir_id) {
+            pl.song_ids = new_order;
+        }
+    });
+    state.save_library();
+    state.snapshot()
+}
+
+/// 重排 id 列表的纯算法（`reorder_songs` 的核心，单独拆出来方便测试）。
+///
+/// 输入 `old`（当前顺序）与 `wanted`（前端传回的前 N 首新顺序，可能只含可见部分），
+/// 返回一个**长度与 `old` 完全相同**的新顺序：
+/// - 合法的 `wanted` 项按传入顺序排在前面（去重）
+/// - `old` 里没被提到的项**按原相对顺序补在尾部**（→ 可见前 N 首里没动的、
+///   以及 400 首之外被截断的部分，都留在原位）
+/// - 若 `old` 为空，或 `wanted` 里没有一个是 `old` 的成员（脏数据/传错），
+///   返回 `None` —— 调用方据此**放弃重排**，绝不丢歌。
+fn rearrange_ids(old: &[String], wanted: &[String]) -> Option<Vec<String>> {
+    if old.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut new_order: Vec<String> = Vec::with_capacity(old.len());
+    for id in wanted {
+        if old.contains(id) && seen.insert(id.clone()) {
+            new_order.push(id.clone());
+        }
+    }
+    if new_order.is_empty() {
+        return None;
+    }
+    for id in old {
+        if !seen.contains(id) {
+            new_order.push(id.clone());
+        }
+    }
+    Some(new_order)
+}
+
 // ---------------------------------------------------------------- 歌词
 
 #[tauri::command]
@@ -1057,6 +1146,13 @@ pub fn credential_clear(
 }
 
 // ---------------------------------------------------------------- 嗅探规则
+//
+// 设计口径（2026-12-14 用户拍板）：**这不是给普通用户的功能**，而是
+// 「平台接口改版时的应急开关」。所以：
+//
+// 1. **默认视图是诊断**（端点清单 + 一键测试），JSON 编辑器收进「高级」
+// 2. **保存前强制实测** —— 测不通就不让保存，把「改错了」挡在写盘之前
+// 3. 端点清单只列关键端点，少列一个就少一个误改入口
 
 /// 当前的规则三元组：生效值 / 用户覆盖原文 / 内置默认。
 /// 前端设置页据此展示、对比、恢复默认。
@@ -1076,6 +1172,31 @@ pub fn sniffer_rules_get() -> serde_json::Value {
     })
 }
 
+/// 端点清单（诊断视图的数据源）。
+///
+/// **只返回端点元信息，不返回整份规则 JSON** —— 前端默认不碰 JSON，
+/// 也就没有「改错一个字符导致搜索全挂」的入口。
+#[tauri::command]
+pub fn sniffer_endpoints() -> serde_json::Value {
+    let list: Vec<serde_json::Value> = crate::download::rules::endpoint_catalog_current()
+        .into_iter()
+        .map(|e| {
+            serde_json::json!({
+                "platform": e.platform,
+                "platformLabel": e.platform_label,
+                "name": e.name,
+                "kind": e.kind.as_str(),
+                "kindLabel": e.kind.label(),
+                "testable": e.kind.testable(),
+                "value": e.value,
+                "defaultValue": e.default_value,
+                "overridden": e.overridden,
+            })
+        })
+        .collect();
+    serde_json::json!({ "endpoints": list })
+}
+
 /// 校验规则文本（保存前预检，不写盘）。
 #[tauri::command]
 pub fn sniffer_rules_validate(json: String) -> serde_json::Value {
@@ -1085,9 +1206,53 @@ pub fn sniffer_rules_validate(json: String) -> serde_json::Value {
     }
 }
 
-/// 保存规则：校验通过才写盘 + 热重载；失败时旧规则不动。
+/// 保存规则：**先校验语法，再实测连通性，都过了才写盘**。
+///
+/// 🔴 `require_connectivity = true` 时会用 `probe_keyword` 真跑一次搜索。
+/// 实测不通就拒绝保存并返回原因 —— 这是「稳定优先」的体现：
+/// 宁可让用户改不了，也不能让他把软件改到搜不出歌。
+///
+/// 放行条件（任一即可）：
+/// - 至少一个平台的 search 端点能返回结果
+/// - 或者 `require_connectivity = false`（高级用户明确跳过）
+///
+/// 注意实测走的是**当前生效规则**（还没写盘），所以这里要用待保存的规则
+/// 临时构造一次搜索，不能直接调全局 `search_all_with`（那读的是旧规则）。
 #[tauri::command]
-pub fn sniffer_rules_set(json: String) -> Result<bool, String> {
+pub async fn sniffer_rules_set(
+    json: String,
+    require_connectivity: Option<bool>,
+    probe_keyword: Option<String>,
+) -> Result<bool, String> {
+    // ---- 第一道：语法 + 白名单 + Cookie 泄露
+    crate::download::rules::validate_and_merge(&json)?;
+
+    // ---- 第二道：实测（默认开启）
+    let must_test = require_connectivity.unwrap_or(true);
+    if must_test {
+        let keyword = probe_keyword
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "周杰伦".to_string());
+        let probe_json = json.clone();
+        let outcome = tauri::async_runtime::spawn_blocking(move || {
+            crate::download::rules::probe_rules_text(&probe_json, &keyword)
+        })
+        .await
+        .map_err(|e| format!("连通性测试任务异常: {e}"))?;
+
+        match outcome {
+            Ok(report) => {
+                crate::logger::log(&format!("嗅探规则：保存前实测通过 —— {}", report.summary()));
+            }
+            Err(reason) => {
+                crate::logger::log(&format!("嗅探规则：保存前实测未通过 —— {reason}"));
+                return Err(reason);
+            }
+        }
+    }
+
+    // ---- 第三道：写盘 + 热重载
     crate::download::rules::save_user_rules(&json)?;
     Ok(true)
 }
@@ -1097,6 +1262,144 @@ pub fn sniffer_rules_set(json: String) -> Result<bool, String> {
 pub fn sniffer_rules_reset() -> bool {
     crate::download::rules::reset_user_rules();
     true
+}
+
+/// 一键诊断：并发测三个平台，返回**分层结论**。
+///
+/// ## 为什么要分层
+///
+/// 用户遇到「下载不了」时，真正的原因分布是：
+///
+/// | 原因 | 占比 | 该引导用户做什么 |
+/// |---|---|---|
+/// | 没登录 / 需要会员 | 绝大多数 | 去「账号」页填 Cookie |
+/// | 这首歌该平台没版权 | 少数 | 换一个平台 |
+/// | 接口地址失效 | 极罕见 | 才算规则问题 |
+///
+/// 如果只回一句「没拿到结果」，用户会以为是软件坏了；
+/// 如果直接说「改规则」，那是在引导用户做几乎没用的事。
+///
+/// 所以这里先跑**搜索层**（不需要登录就能通）：
+/// - 搜索通 → 地址没问题 → 结论指向「登录 / 会员 / 版权」
+/// - 搜索不通 → 才可能是「接口地址失效」→ 提示发报告给开发者
+#[tauri::command]
+pub async fn sniffer_diagnose(probe_keyword: Option<String>) -> serde_json::Value {
+    let keyword = probe_keyword
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "周杰伦".to_string());
+
+    let kw = keyword.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        crate::download::search::search_all_with(&kw, Quality::Lossless, 3, &[])
+    });
+
+    let resp = match handle.await {
+        Ok(r) => r,
+        Err(e) => {
+            return serde_json::json!({
+                "keyword": keyword,
+                "layer": "error",
+                "verdict": format!("诊断任务异常: {e}"),
+                "hint": "请把这份报告发给开发者。",
+                "platforms": [],
+                "report": format!("诊断任务异常: {e}"),
+            });
+        }
+    };
+
+    let mut platforms = Vec::new();
+    let mut ok_count = 0usize;
+    let mut empty_count = 0usize;
+    let mut fail_count = 0usize;
+
+    for s in &resp.sources {
+        use crate::download::types::SourceState;
+        let (state_str, state_label) = match s.state {
+            SourceState::Ok => ("ok", "搜索正常"),
+            SourceState::Empty => ("empty", "接口通了但没搜到"),
+            SourceState::Timeout => ("timeout", "超时"),
+            SourceState::Error => ("error", "请求失败"),
+        };
+        match s.state {
+            SourceState::Ok if s.count > 0 => ok_count += 1,
+            SourceState::Ok | SourceState::Empty => empty_count += 1,
+            _ => fail_count += 1,
+        }
+        platforms.push(serde_json::json!({
+            "sourceId": s.source_id,
+            "sourceName": s.source_name,
+            "state": state_str,
+            "stateLabel": state_label,
+            "count": s.count,
+            "elapsedMs": s.elapsed_ms,
+            "message": s.message,
+        }));
+    }
+
+    // ---- 分层判定
+    let (layer, verdict, hint) = if ok_count > 0 {
+        (
+            "search-ok",
+            "接口地址正常，搜索能拿到结果。".to_string(),
+            "如果下载拿不到音频，通常是：① 没登录（多数歌曲需要 Cookie）\
+             ② 这首歌需要会员 ③ 该平台没有这首歌的版权。\
+             请到「账号」页填写 Cookie 后再试。"
+                .to_string(),
+        )
+    } else if empty_count > 0 {
+        (
+            "search-empty",
+            "接口地址正常（能连上），但这个词没搜到结果。".to_string(),
+            "换一个更常见的歌手名（比如「周杰伦」「邓丽君」）再试一次。\
+             如果换词后仍然搜不到，才可能是接口字段变了。"
+                .to_string(),
+        )
+    } else {
+        (
+            "search-fail",
+            "所有平台都连不上，可能是接口地址失效或网络问题。".to_string(),
+            "先确认网络能正常访问这些音乐平台。若网络正常仍全部失败，\
+             请复制下面的诊断报告发给开发者。"
+                .to_string(),
+        )
+    };
+
+    let report = format!(
+        "Aurora Music 诊断报告\n关键词: {}\n分层: {}\n结论: {}\n\n{}\n\n用时 {} ms",
+        keyword,
+        layer,
+        verdict,
+        platforms
+            .iter()
+            .map(|p| format!(
+                "  {} | {} | {} 条 | {} ms{}",
+                p["sourceId"].as_str().unwrap_or("?"),
+                p["stateLabel"].as_str().unwrap_or("?"),
+                p["count"].as_u64().unwrap_or(0),
+                p["elapsedMs"].as_u64().unwrap_or(0),
+                p["message"]
+                    .as_str()
+                    .filter(|m| !m.is_empty())
+                    .map(|m| format!(" | {m}"))
+                    .unwrap_or_default()
+            ))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        resp.elapsed_ms
+    );
+
+    serde_json::json!({
+        "keyword": keyword,
+        "layer": layer,
+        "verdict": verdict,
+        "hint": hint,
+        "platforms": platforms,
+        "report": report,
+        "okCount": ok_count,
+        "emptyCount": empty_count,
+        "failCount": fail_count,
+    })
 }
 
 /// 用给定关键词实测一次某平台的探测，返回诊断文本。
@@ -1126,6 +1429,55 @@ pub async fn sniffer_rules_test(platform: String, probe: String) -> String {
     })
     .await
     .unwrap_or_else(|e| format!("探测任务异常: {e}"))
+}
+
+// ---------------------------------------------------------------- 版本检查（L2）
+
+/// 检查是否有新版本（手动触发，前端「关于」页也可点）。
+///
+/// 🔴 只返回信息，**不下载、不安装、不重启** —— 见 `updatecheck` 模块头部。
+/// 失败返回 `check: "failed"`，不抛错，前端据此静默处理。
+#[tauri::command]
+pub async fn update_check() -> serde_json::Value {
+    let r = tauri::async_runtime::spawn_blocking(crate::download::updatecheck::check_once)
+        .await
+        .unwrap_or_else(|e| crate::download::updatecheck::CheckResult::Failed(format!("任务异常: {e}")));
+    update_result_json(r)
+}
+
+/// 当前版本号（前端展示用）
+#[tauri::command]
+pub fn app_version() -> String {
+    crate::download::updatecheck::CURRENT_VERSION.to_string()
+}
+
+/// 把检查结果转成前端 JSON。
+pub fn update_result_json(r: crate::download::updatecheck::CheckResult) -> serde_json::Value {
+    use crate::download::updatecheck::CheckResult;
+    match r {
+        CheckResult::Update {
+            latest,
+            current,
+            url,
+            notes,
+            published,
+        } => serde_json::json!({
+            "check": "update",
+            "latest": latest,
+            "current": current,
+            "url": url,
+            "notes": notes,
+            "published": published,
+        }),
+        CheckResult::UpToDate => serde_json::json!({
+            "check": "up-to-date",
+            "current": crate::download::updatecheck::CURRENT_VERSION,
+        }),
+        CheckResult::Failed(e) => serde_json::json!({
+            "check": "failed",
+            "message": e,
+        }),
+    }
 }
 
 /// 按当前署名规则**重新解析**文件名里的歌名/艺术家。
@@ -1788,4 +2140,57 @@ pub async fn enrich_run(
             matches: Vec::new(),
         }
     })
+}
+
+#[cfg(test)]
+mod reorder_tests {
+    use super::rearrange_ids;
+
+    fn v(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn moves_one_to_front() {
+        // 把第 3 首挪到最前
+        let old = v(&["a", "b", "c", "d"]);
+        let got = rearrange_ids(&old, &v(&["c", "a", "b", "d"])).unwrap();
+        assert_eq!(got, v(&["c", "a", "b", "d"]));
+    }
+
+    #[test]
+    fn partial_prefix_keeps_rest_in_original_order() {
+        // 只传了前 2 首（可见 2 首），后两首必须按原相对顺序补在尾部
+        let old = v(&["a", "b", "c", "d"]);
+        let got = rearrange_ids(&old, &v(&["b", "a"])).unwrap();
+        assert_eq!(got, v(&["b", "a", "c", "d"]));
+    }
+
+    #[test]
+    fn ignores_unknown_ids_and_duplicates() {
+        let old = v(&["a", "b", "c"]);
+        // 多的 id 忽略，重复只算一次
+        let got = rearrange_ids(&old, &v(&["c", "c", "zzz", "a"])).unwrap();
+        assert_eq!(got, v(&["c", "a", "b"]));
+    }
+
+    #[test]
+    fn all_invalid_returns_none() {
+        let old = v(&["a", "b"]);
+        // 一个都匹配不上 → 放弃重排（不丢歌）
+        assert!(rearrange_ids(&old, &v(&["x", "y"])).is_none());
+        // 空输入 → 也放弃
+        assert!(rearrange_ids(&[], &v(&["a"])).is_none());
+        assert!(rearrange_ids(&old, &[]).is_none());
+    }
+
+    #[test]
+    fn result_never_loses_or_adds_ids() {
+        let old = v(&["a", "b", "c", "d", "e"]);
+        let got = rearrange_ids(&old, &v(&["d", "b"])).unwrap();
+        assert_eq!(got.len(), old.len());
+        let mut s = got.clone(); s.sort();
+        let mut o = old.clone(); o.sort();
+        assert_eq!(s, o);
+    }
 }

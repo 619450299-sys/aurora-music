@@ -1,17 +1,51 @@
 import appIcon from "@/assets/app-icon.png";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import { Minus, Square, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
 import { usePlayer } from "@/store/player";
 import { useSettings } from "@/store/settings";
 import { api } from "@/lib/api";
+import type { UpdateCheck } from "@/lib/types";
+import { AnchorPopover } from "./ui/AnchorPopover";
+import { UpdateNotice } from "./UpdateNotice";
 
 export function TitleBar() {
   const songCount = useApp((s) => s.songs.length);
   const playlistCount = useApp((s) => s.playlists.length);
   const playing = usePlayer((s) => s.playing);
   const [maximized, setMaximized] = useState(false);
+
+  /** 有新版本时非空；点击品牌区弹出提示 */
+  const [update, setUpdate] = useState<UpdateCheck | null>(null);
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  const brandRef = useRef<HTMLButtonElement>(null);
+
+  // 后端启动时查到了新版本会推这个事件（延迟 6 秒）
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen<UpdateCheck>("update-available", (e) => {
+      const p = e.payload;
+      if (p?.check !== "update") return;
+
+      // 🔴 前端再校验一次「latest 是否真的大于 current」。
+      //
+      // 后端已经比过了，这里为什么还要比？因为**两边可能不同源**：
+      // 后端版本来自编译时的 CARGO_PKG_VERSION，前端 `aboutVersion`
+      // 从 IPC 读同一个值，但一旦出现「exe 是旧版本、源码是新版本」
+      // 这类错位（开发期常见），界面就会显示一个已过期的"有新版本"。
+      // 双保险的成本只有几行，但能挡住「明明同版本还提示」这类
+      // 看起来像 bug、实际很难解释的现象。
+      if (compareSemver(p.latest, p.current) <= 0) return;
+
+      setUpdate(p);
+      // 不自动弹窗打扰 —— 只在标题栏显示一个小标记，用户点了才展开
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -45,14 +79,48 @@ export function TitleBar() {
           className="h-[26px] w-[26px] shrink-0 rounded-[7px] object-contain"
         />
         <div data-tauri-drag-region className="leading-none">
-          <p data-tauri-drag-region className="text-[13px] font-semibold tracking-tight text-ink">
-            Aurora Music
-          </p>
-          <p data-tauri-drag-region className="mt-[3px] text-[9.5px] font-medium tracking-[0.06em] text-ink-3">
+          {/* 品牌区：有新版本时可点击弹出提示；没有更新时是纯文字（不可点） */}
+          {update ? (
+            <button
+              ref={brandRef}
+              data-popover-anchor
+              onClick={() => setNoticeOpen((v) => !v)}
+              title={`发现新版本 ${update.check === "update" ? update.latest : ""}，点击查看`}
+              className="group flex items-center gap-2"
+            >
+              <span className="text-[13px] font-semibold tracking-tight text-ink">
+                Aurora Music
+              </span>
+              {/* 6px 小圆点实测几乎看不见（用户截图确认），改成带文字的胶囊。
+                  白点去掉：它和「新」字挤在一起像脏点，文字本身已经说明了意思 */}
+              <span className="rounded-full bg-accent px-[7px] py-[2.5px] text-[9.5px] font-semibold leading-none text-white shadow-[0_3px_10px_-3px_var(--accent-glow)] transition group-hover:brightness-110">
+                {update.check === "update" ? `新版本 ${update.latest}` : "有新版本"}
+              </span>
+            </button>
+          ) : (
+            <p data-tauri-drag-region className="text-[13px] font-semibold tracking-tight text-ink">
+              Aurora Music
+            </p>
+          )}
+          <p
+            data-tauri-drag-region
+            className="mt-[3px] text-[9.5px] font-medium tracking-[0.06em] text-ink-3"
+          >
             LOCAL PLAYER · TAURI
           </p>
         </div>
       </div>
+
+      {/* 更新提示：锚点从品牌区展开（项目铁律：弹窗必须用锚点动效） */}
+      <AnchorPopover
+        open={noticeOpen && !!update}
+        onClose={() => setNoticeOpen(false)}
+        anchor={brandRef.current}
+        width={380}
+        label="版本更新"
+      >
+        {update && <UpdateNotice data={update} onClose={() => setNoticeOpen(false)} />}
+      </AnchorPopover>
 
       <div
         data-tauri-drag-region
@@ -106,4 +174,39 @@ export function TitleBar() {
       </div>
     </header>
   );
+}
+
+/**
+ * 比较两个 semver 字符串。返回 >0 表示 a 更新。
+ *
+ * 🔴 必须按**数字**比较，不能按字符串：`"2.10.0" > "2.9.0"` 在字符串
+ * 比较下是 false（因为 "1" < "9"），会导致漏报更新。
+ *
+ * 与后端 `updatecheck::Ver::parse` 保持同一套宽松规则：
+ * 允许 `v` 前缀、缺段补 0、忽略预发布后缀；解析失败返回 0（视为相同，
+ * 宁可不提示也不误报）。
+ */
+function compareSemver(a: string, b: string): number {
+  const parse = (s: string): number[] | null => {
+    const t = s.trim().replace(/^[vV]/, "");
+    const core = t.split(/[-+]/)[0];
+    const parts = core.split(".");
+    if (parts.length === 0 || parts.length > 3) return null;
+    const nums: number[] = [];
+    for (const p of parts) {
+      if (!/^\d+$/.test(p)) return null;
+      nums.push(Number(p));
+    }
+    while (nums.length < 3) nums.push(0);
+    return nums;
+  };
+
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) return 0;
+
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return 0;
 }

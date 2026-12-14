@@ -1,6 +1,6 @@
 import appIcon from "@/assets/app-icon.png";
-import { Cloud, Code2, FolderOpen, Info, Keyboard, Palette, ShieldAlert, Speaker, Subtitles, Type, Volume2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Cloud, Code2, ExternalLink, FolderOpen, Info, Keyboard, Palette, RefreshCw, ShieldAlert, Speaker, Subtitles, Type, Volume2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import {
   HELD_THRESHOLD_DEFAULT,
@@ -80,6 +80,40 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
   const songs = useApp((s) => s.songs.length);
   const setLyricsWindowOpen = usePlayer((s) => s.setLyricsWindowOpen);
 
+  // 关于页：真实版本号（唯一来源 = Cargo.toml）+ 手动检查更新
+  const [aboutVersion, setAboutVersion] = useState("");
+  const [checkState, setCheckState] = useState<
+    { kind: "idle" } | { kind: "busy" } | { kind: "text"; msg: string; url?: string }
+  >({ kind: "idle" });
+
+  useEffect(() => {
+    void api
+      .appVersion()
+      .then(setAboutVersion)
+      .catch(() => {});
+  }, []);
+
+  /** 手动检查更新。只查不装 —— 有新版就开浏览器，由用户决定。 */
+  const runUpdateCheck = useCallback(async () => {
+    setCheckState({ kind: "busy" });
+    try {
+      const r = await api.updateCheck();
+      if (r.check === "update") {
+        setCheckState({
+          kind: "text",
+          msg: `发现新版本 ${r.latest}（当前 ${r.current}）`,
+          url: r.url,
+        });
+      } else if (r.check === "up-to-date") {
+        setCheckState({ kind: "text", msg: "已是最新版本" });
+      } else {
+        setCheckState({ kind: "text", msg: `检查失败：${r.message}` });
+      }
+    } catch (e) {
+      setCheckState({ kind: "text", msg: `检查失败：${e}` });
+    }
+  }, []);
+
   const accent = settings.get<string>("accent", "aurora");
   // 开场动画播完第一轮后是否自动进入主界面。
   // 默认 false（关闭）= 必须点「推门而入」，保持"用户主动进入"的仪式感。
@@ -92,7 +126,9 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
   const scheme = SCHEMES.some((s) => s.key === saved) ? saved : LYRIC_DEFAULTS.scheme;
   /** 流体背景（T1 试验版）。默认开，强度 100 */
   const fluidOn = settings.get<boolean>("lyricFluidBackdrop", true);
-  const fluidIntensity = Number(settings.get("lyricFluidIntensity", 100)) || 100;
+  // 默认 60：从首屏取色铺出的色团在 100 时边缘偏硬、会压住字，
+  // 60 是「能看出氛围感又不抢歌词」的档位（用户实测反馈）。
+  const fluidIntensity = Number(settings.get("lyricFluidIntensity", 60)) || 60;
   const opacity = settings.get<number>("lyricOpacity", LYRIC_DEFAULTS.opacity);
   // 长音涟漪阈值（毫秒）。夹紧到安全范围 —— 配置文件被手改成 0 或极大值时
   // 也不能让动效变成"每字都跳"或"永不触发"。
@@ -134,7 +170,7 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             ["audio", "音频输出", <Speaker size={13} key="a" />],
             ["lyrics", "桌面歌词", <Subtitles size={13} key="s" />],
             ["account", "音源账号", <Cloud size={13} key="c" />],
-            ["rules", "嗅探规则", <Code2 size={13} key="r" />],
+            ["rules", "嗅探检测", <Code2 size={13} key="r" />],
             ["about", "关于", <Info size={13} key="i" />],
           ] as [Tab, string, JSX.Element][]
         ).map(([key, label, icon]) => (
@@ -156,10 +192,19 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
           弹窗高度锁死 → 切标签时窗口不跳；
           内容短的标签多出来的空间留在底部（不与顶部空白对半分，
           那会让每个标签都像「悬浮在半空」）。
-          overflow-y-auto：内容超长（如「嗅探规则」的编辑器 + 测试区）
-          时在本区域内滚动，而不是把弹窗底部的按钮挤出可视区。 */}
+          overflow-y-auto：内容超长（如「嗅探检测」的编辑器 + 测试区）
+          时在本区域内滚动，而不是把弹窗底部的按钮挤出可视区。
+
+          🔴 内层必须 `h-full`（不是 `min-h-full`）：
+          子面板用 `mt-auto` 把某项推到最底部时，需要父级有**确定的
+          height** 才能解析百分比。`min-height:100%` 只让父级「至少」这么高，
+          height 仍是 auto —— 于是孙级的 `min-height:100%` 解析成 auto，
+          `mt-auto` 失效（实测：面板只有 215px，容器 506px，差 291px）。
+
+          用 `h-full` 后父级 height = 506px 有确定值，孙级百分比才成立。
+          内容超长时由外层 `overflow-y-auto` 滚动，不会压扁。 */}
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-        <div className="flex flex-col">
+        <div className="flex h-full flex-col">
       {tab === "audio" && <AudioOutputCard />}
 
       {tab === "account" && <AccountPanel />}
@@ -516,13 +561,52 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
               className="h-11 w-11 shrink-0 rounded-[12px] object-contain"
             />
             <div>
-              <p className="text-[13px] font-semibold text-ink">Aurora Music 2.0</p>
+              <p className="text-[13px] font-semibold text-ink">
+                Aurora Music{aboutVersion ? ` ${aboutVersion}` : ""}
+              </p>
               <p className="mt-0.5 text-[10.5px] text-ink-2">
                 制作者：<b className="font-semibold">五年hhqwx001</b>
               </p>
               <p className="mt-0.5 text-[10.5px] text-ink-3">
                 Tauri 2 · Rust 后端 · React + Tailwind 前端 · Web Audio 播放链
               </p>
+            </div>
+          </div>
+
+          {/* 检查更新：只查不装，有新版开浏览器。启动时后端也会自动查一次，
+              查到会在标题栏显示一个小圆点（不打扰）。 */}
+          <div className="rounded-inner border border-white/60 bg-white/40 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11.5px] font-semibold text-ink-2">版本更新</p>
+                <p className="mt-0.5 text-[10px] leading-relaxed text-ink-3">
+                  {checkState.kind === "busy"
+                    ? "正在检查…"
+                    : checkState.kind === "text"
+                      ? checkState.msg
+                      : "从 GitHub 检查是否有新版本，不会自动安装。"}
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-1.5">
+                {checkState.kind === "text" && checkState.url && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      void api.openExternal(checkState.url!).catch(() => {});
+                    }}
+                  >
+                    <ExternalLink size={12} /> 打开下载页
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={checkState.kind === "busy"}
+                  onClick={runUpdateCheck}
+                >
+                  <RefreshCw size={12} /> 检查更新
+                </Button>
+              </div>
             </div>
           </div>
 

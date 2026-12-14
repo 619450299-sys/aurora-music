@@ -101,7 +101,13 @@ export function AnchorPopover({
     setPos({ left, top, ox, oy, maxH });
   }, [gap]);
 
-  const phaseRef = useRef<"out" | "in">("out");
+  /** open 的最新值。transitionend 回调里用它判断「用户此刻想要开着还是关着」 */
+  const openRef = useRef(open);
+  openRef.current = open;
+  /** mounted 的最新值，避免同一事件里重复 setMounted(false) */
+  const mountedRef = useRef(false);
+  /** 是否已经完成过首次挂载（用于区分「首次展开」和「中途重开」） */
+  const hasOpenedRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
@@ -111,18 +117,31 @@ export function AnchorPopover({
     }
     if (!mounted) {
       setMounted(true);
+      // 首次挂载：保持 out，由下面的 useLayoutEffect 两帧后切 in，
+      // 这样才有「从按钮长出来」的展开动画。
+      hasOpenedRef.current = true;
       return;
     }
-    // 收起动画还没播完又被点开：直接反转回 in，别停在缩小状态
-    if (phaseRef.current === "out") {
-      const id = requestAnimationFrame(() => setPhase("in"));
-      return () => cancelAnimationFrame(id);
+    // 🔴 已挂载且用户想打开 → 必须回到 in 并**重新定位**。
+    //
+    //    典型场景：收起动画还没播完又点开，此时 mounted 仍是 true，
+    //    useLayoutEffect 的依赖 [mounted, place] 都没变，**不会重跑**，
+    //    于是 pos 一直是 null（卸载时被 setPos(null) 清空了）→
+    //    面板被渲染在 left/top = -9999px 的屏幕外。
+    //    表现为：DOM 里有 .anchor-pop、phase=in、opacity=1，
+    //    但用户完全看不见 —— 只剩遮罩（用户实测反复点都不弹）。
+    //
+    //    所以这里显式 place() 一次，把位置算回来。
+    if (hasOpenedRef.current) {
+      setPhase("in");
+      place();
     }
-  }, [open, mounted]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mounted, place]);
 
   useEffect(() => {
-    phaseRef.current = phase;
-  }, [phase]);
+    mountedRef.current = mounted;
+  }, [mounted]);
 
   useLayoutEffect(() => {
     if (!mounted) return;
@@ -174,9 +193,28 @@ export function AnchorPopover({
   const onTransitionEnd = (e: React.TransitionEvent) => {
     if (e.target !== boxRef.current) return;
     // transform 是三道过渡里最长的，等它结束才卸 —— 动画不会被截断
-    if (e.propertyName === "transform" && phase === "out") {
+    if (e.propertyName !== "transform") return;
+
+    // 🔴 不能只看闭包里的 `phase`：收起动画播到一半又被点开时，
+    //    React 已经把 open 改成 true、phase 也排上了 "in"，
+    //    但这次 transitionend 携带的是**旧 render 的 phase="out"**，
+    //    照它卸载会让面板消失、遮罩却留着（用户实测：第二次点只有遮罩）。
+    //    所以以「当前是否真的处于收起意图」为准：openRef 才是真相。
+    if (!openRef.current && mountedRef.current) {
+      mountedRef.current = false;
       setMounted(false);
       setPos(null);
+      // 🔴 必须一并清掉 lastKey。
+      //
+      //    place() 用 `key === lastKey.current` 做「位置没变就不重渲染」的
+      //    优化。卸载时 pos 被清成 null（渲染回 left/top = -9999px），
+      //    但 lastKey 还留着上一次的哈希 —— 于是重新打开时 place()
+      //    算出**同样的 key**、判定「没变」直接 return，pos 永远停在 null，
+      //    面板就永久显示在屏幕外 9999px 处。
+      //
+      //    这正是「第一次能弹、之后怎么点都只有遮罩」的根因：
+      //    DOM 里 .anchor-pop 存在、phase=in、opacity=1，肉眼却完全看不到。
+      lastKey.current = "";
     }
   };
 
@@ -186,11 +224,25 @@ export function AnchorPopover({
     <>
       {/* 与设置弹窗同一层遮罩：玻璃要压在模糊的底上才有厚度，
           直接浮在壁纸/歌词上会显"薄、发飘"。这里点遮罩即关闭（不拦事件）。 */}
+      {/* 遮罩只负责把底图压暗，**不接收任何点击**（pointer-events-none）。
+          
+          🔴 这是「第二次点击只出遮罩、不弹面板」的真正修复点。
+          
+          原来遮罩是可点击的 fixed inset-0(z-129)，会把触发按钮整个盖住。
+          而按钮所在的 <header> 自带 z-30 层叠上下文（外层还有 isolate），
+          按钮自己写多高的 z-index 都跳不出这个上下文 —— 实测
+          elementFromPoint 命中的永远是遮罩，不是按钮。
+          
+          于是第二次点击落在遮罩上：遮罩的 onClick 把 open 置 false，
+          而按钮的 click 又置 true，两个状态在同一帧打架。
+          Chromium 里侥幸能开，WebView2 里就只剩遮罩。
+          
+          现在遮罩不拦事件，点击直接穿透到按钮，toggle 语义恢复正常。
+          「点空白处关闭」由下面的 document mousedown 负责（它本来就在）。 */}
       <div
         data-phase={phase}
         aria-hidden
-        onClick={onClose}
-        className="anchor-scrim fixed inset-0 z-[129] bg-[rgba(28,30,54,0.28)] backdrop-blur-[6px]"
+        className="anchor-scrim pointer-events-none fixed inset-0 z-[129] bg-[rgba(28,30,54,0.28)] backdrop-blur-[6px]"
       />
       <div
         ref={boxRef}

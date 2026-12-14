@@ -117,6 +117,10 @@ export function NowPlaying({ onOpenDownload, onOpenSettings }: Props) {
     const timer = window.setInterval(() => {
       const st = usePlayer.getState();
       if (!st.playing) {
+        // 暂停时不能保留之前的"卡住"计数：恢复播放后应该从零开始观察，
+        // 否则暂停前攒的 2 次会和新攒的凑成 3 次，又变成误报。
+        stillTicks = 0;
+        lastMove = performance.now();
         setShowDeviceHint(false);
         return;
       }
@@ -129,6 +133,40 @@ export function NowPlaying({ onOpenDownload, onOpenSettings }: Props) {
         return;
       }
       const pos = native.getKnownPosition();
+      const dur = native.getKnownDuration();
+
+      // 🔴 重建 / 切歌保护期：这段窗口里 pos 恒为 0 是**正常**的。
+      //
+      //    真实日志（切 44.1kHz 的《天台夜语》，设备只支持 48kHz）：
+      //      376.443s 独占引擎启动: 请求 44100Hz / 实际 48000Hz
+      //      376.469s 采样率检查: 源=44100Hz
+      //      377.387s pos=910ms         ← 起来了
+      //      380.035s MMCSS 重新注册     ← 又重建
+      //      380.115s 切歌 → 下一首
+      //    4 秒内连切 3 首，每次重建有 2-8 秒的协商空窗（WASAPI 独占）。
+      //
+      //    判据用「引擎还没拿到曲目」：`lastDuration === 0`。
+      //    它在 playFile 里被清零、装载成功后才写入真实时长，
+      //    正好圈出"还没有可播放内容"的区间。
+      //    这段里**不累加 stillTicks**，并把计时基准推到现在，
+      //    否则重建窗口会被误算成"卡了 8 秒"。
+      if (dur <= 0) {
+        lastPos = pos;
+        lastMove = performance.now();
+        stillTicks = 0;
+        setShowDeviceHint(false);
+        return;
+      }
+
+      // 位置归零或倒退：切歌/seek 的正常表现，重新起算，不算"卡住"。
+      if (pos < lastPos) {
+        lastPos = pos;
+        lastMove = performance.now();
+        stillTicks = 0;
+        setShowDeviceHint(false);
+        return;
+      }
+
       if (pos > lastPos + 200) {
         // 位置真的在走（200ms 足够区分"在播"和"卡住"）
         lastPos = pos;

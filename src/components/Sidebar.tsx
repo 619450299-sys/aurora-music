@@ -29,6 +29,15 @@ export function Sidebar({
   // 体检发现的待处理问题数（启动时静默扫一次，见 useHealthPing）
   const healthIssues = useApp((s) => s.healthIssues);
 
+  // 版本号从后端读（唯一来源 = Cargo.toml），避免代码里另有一份会忘同步
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    void api
+      .appVersion()
+      .then(setVersion)
+      .catch(() => {});
+  }, []);
+
   // 🔴 按钮高亮**以窗口真实可见性为准**，不读 store 里的缓存布尔值。
   //
   //   原来的做法：store 里存 `lyricsWindowOpen`，只有点这个按钮才更新。
@@ -126,7 +135,14 @@ export function Sidebar({
         >
           AU
         </div>
-        <span className="text-[8.5px] font-semibold tracking-[0.06em] text-ink-3">v2.0</span>
+        {/* 版本号从后端读（与 Cargo.toml 同源），不写死 —— 否则发版时容易忘改。
+            显示**完整 semver**（2.0.0），与「关于」页、更新提示里的版本号一致；
+            截成 2.0 会让用户以为是另一个版本。读不到就不渲染。 */}
+        {version && (
+          <span className="text-[8.5px] font-semibold tracking-[0.06em] text-ink-3">
+            v{version}
+          </span>
+        )}
       </div>
     </nav>
   );

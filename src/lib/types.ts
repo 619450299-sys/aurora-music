@@ -465,3 +465,92 @@ export interface RenameApplyResult {
   outcome: RenameOutcome;
   snapshot: Snapshot;
 }
+
+// ---------------------------------------------------------------- 嗅探规则诊断
+
+/** 端点分类（与后端 `EndpointKind::as_str()` 一致） */
+export type EndpointKind = "search" | "stream" | "detail" | "lyric" | "mapping";
+
+/**
+ * 一个端点的诊断信息。
+ *
+ * 🔴 默认视图只显示这些，不显示整份规则 JSON ——
+ * 少一个可编辑入口，就少一次「改错一个字符搜不出歌」。
+ */
+export interface EndpointInfo {
+  platform: string;
+  platformLabel: string;
+  name: string;
+  kind: EndpointKind;
+  kindLabel: string;
+  /** 能否用关键词直接实测（只有 search 类可以） */
+  testable: boolean;
+  /** 当前生效值 */
+  value: string;
+  /** 内置默认值，用于对比 */
+  defaultValue: string;
+  /** 是否被用户覆盖过 */
+  overridden: boolean;
+}
+
+export interface EndpointList {
+  endpoints: EndpointInfo[];
+}
+
+/** 诊断分层结果 */
+export type DiagnoseLayer = "search-ok" | "search-empty" | "search-fail" | "error";
+
+export interface DiagnosePlatform {
+  sourceId: string;
+  sourceName: string;
+  state: "ok" | "empty" | "timeout" | "error";
+  stateLabel: string;
+  count: number;
+  elapsedMs: number;
+  message: string;
+}
+
+/**
+ * 一键诊断的结果。
+ *
+ * 🔴 `layer` 决定引导用户做什么，这是整个功能的重点：
+ * - `search-ok`    → 地址没问题，去填 Cookie
+ * - `search-empty` → 换个关键词再试
+ * - `search-fail`  → 才可能是接口地址问题，发报告给开发者
+ */
+export interface DiagnoseResult {
+  keyword: string;
+  layer: DiagnoseLayer;
+  verdict: string;
+  hint: string;
+  platforms: DiagnosePlatform[];
+  /** 可直接复制粘贴的纯文本报告 */
+  report: string;
+  okCount: number;
+  emptyCount: number;
+  failCount: number;
+}
+
+// ---------------------------------------------------------------- 版本检查（L2）
+
+/**
+ * 版本检查结果。
+ *
+ * 🔴 这是「检查 + 提示」，**不含下载/安装** —— 用户点「查看更新」只是
+ * 打开浏览器到 Release 页，由用户自己决定装不装。
+ */
+export type UpdateCheck =
+  | {
+      check: "update";
+      /** 最新版本号（如 "2.1.0"） */
+      latest: string;
+      /** 当前版本 */
+      current: string;
+      /** Release 页面地址 */
+      url: string;
+      /** 更新说明（已截到前 8 行） */
+      notes: string;
+      published: string;
+    }
+  | { check: "up-to-date"; current: string }
+  | { check: "failed"; message: string };

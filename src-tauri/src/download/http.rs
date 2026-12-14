@@ -13,9 +13,40 @@ use std::time::Duration;
 use reqwest::blocking::{Client, Response};
 use reqwest::StatusCode;
 
+/// 默认桌面 UA。
+///
+/// 🔴 保留 `pub const` 是为了**不破坏现有调用点**（有几十处直接引用
+/// `UA_PC`）。真正的值以规则为准 —— 需要跟随规则时用 `ua_pc()`。
 pub const UA_PC: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 pub const UA_MOBILE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15";
+
+/// 从规则读桌面 UA（可随规则热更新）。
+///
+/// 每次调用都读一次 RwLock —— 只在「建连接」时用，不在每块数据上用，
+/// 开销可忽略。返回 `String` 而不是 `&str` 是因为规则值在运行时可变。
+pub fn ua_pc() -> String {
+    let v = crate::download::rules::with_rules(|r| {
+        crate::download::rules::network_field(r, "userAgent")
+    });
+    if v.is_empty() {
+        UA_PC.to_string()
+    } else {
+        v
+    }
+}
+
+/// 从规则读移动端 UA
+pub fn ua_mobile() -> String {
+    let v = crate::download::rules::with_rules(|r| {
+        crate::download::rules::network_field(r, "userAgentMobile")
+    });
+    if v.is_empty() {
+        UA_MOBILE.to_string()
+    } else {
+        v
+    }
+}
 
 /// 网络失败分类：只有「可能自己好」的才值得重试。
 #[derive(Debug, Clone)]
@@ -53,7 +84,7 @@ pub fn client() -> Result<Client, NetError> {
     Client::builder()
         .timeout(Duration::from_secs(60))
         .connect_timeout(Duration::from_secs(10))
-        .user_agent(UA_PC)
+        .user_agent(ua_pc())
         .redirect(reqwest::redirect::Policy::limited(10))
         .build()
         .map_err(|e| NetError::Transient(format!("网络客户端初始化失败: {e}")))

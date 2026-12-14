@@ -44,6 +44,27 @@ export async function listen<T>(event: string, cb: (e: { payload: T }) => void) 
       700
     );
   }
+  // 预览「有新版本」视觉：加 ?update=1 参数即可，默认不触发。
+  // 只在预览层用，产品逻辑里这个事件由 Rust 后台推送。
+  if (event === "update-available") {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("update")) {
+      window.setTimeout(
+        () =>
+          fn({
+            payload: {
+              check: "update",
+              latest: "2.1.0",
+              current: "2.0.0",
+              url: "https://github.com/wunian-dev/aurora-music/releases/latest",
+              notes: "### 更新\n- 修复了独占模式下切歌偶发爆音\n- 歌词滚动更顺滑\n- 嗅探检测新增分层结论",
+              published: "2026-12-20T00:00:00Z",
+            },
+          }),
+        900
+      );
+    }
+  }
   return () => {};
 }
 

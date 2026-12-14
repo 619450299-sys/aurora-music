@@ -126,11 +126,15 @@ impl QqMusicAdapter {
         if purl.is_empty() {
             return None;
         }
+        // sip 缺失时的兜底前缀。走规则配置，域名换了改 JSON 即可。
+        let sip_fallback = rules::with_rules(|r| rules::template(r, "qqmusic", "streamBaseFallback"));
         let sip = data
             .get("sip")
             .and_then(|s| s.get(0))
             .and_then(|s| s.as_str())
-            .unwrap_or("https://dl.stream.qqmusic.qq.com/");
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(sip_fallback);
         Some(AudioStream {
             url: format!("{sip}{purl}"),
             quality: Quality::High,
@@ -343,12 +347,16 @@ impl MusicSourceAdapter for QqMusicAdapter {
                     .to_string();
                 // QQ 的 interval 是**秒**
                 r.duration_secs = d.get("interval").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+                // 封面 URL 由规则模板拼装 —— CDN 换域名时改 JSON 即可
                 r.cover_url = d
                     .get("album")
                     .and_then(|a| a.get("mid"))
                     .and_then(|m| m.as_str())
                     .map(|amid| {
-                        format!("https://y.gtimg.cn/music/photo_new/T002R300x300M000{amid}.jpg")
+                        let tpl = rules::with_rules(|r| {
+                            rules::template(r, "qqmusic", "coverByAlbumMid")
+                        });
+                        rules::fill(&tpl, &[("amid", amid)])
                     })
                     .unwrap_or_default();
             } else if let Some(h) = fallback {

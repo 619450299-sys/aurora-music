@@ -24,6 +24,53 @@ fn referer() -> String {
     rules::with_rules(|r| rules::string_field(r, "netease", "referer"))
 }
 
+/// 从 `player/url` 响应里取 `(url, size, type, br)`。
+///
+/// eapi 和明文 GET 返回的 JSON 形状完全一致（都是 `data[0]`），
+/// 所以两条路径共用这一个解析器 —— 避免改一处忘另一处。
+fn parse_player_item(v: &Value) -> Option<(String, u64, String, u32)> {
+    let item = v.get("data")?.get(0)?;
+    let u = item.get("url")?.as_str()?.to_string();
+    if u.is_empty() {
+        return None;
+    }
+    let br = item.get("br").and_then(|x| x.as_u64()).unwrap_or(0);
+    let ty = item
+        .get("type")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let size = item.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
+    Some((u, size, ty, br as u32))
+}
+
+/// 从批量响应里取 `(id, br, type)`，跳过 url 为空的条目。
+///
+/// 只列有地址的 —— 「无地址」就是拿不到，不该占一个音质档位。
+fn collect_batch_items(v: &Value) -> Vec<(u64, u32, String)> {
+    v.get("data")
+        .and_then(|d| d.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = item.get("id").and_then(|x| x.as_u64())?;
+                    let url = item.get("url").and_then(|x| x.as_str()).unwrap_or("");
+                    if url.is_empty() {
+                        return None;
+                    }
+                    let br = item.get("br").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+                    let ty = item
+                        .get("type")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    Some((id, br, ty))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub struct NeteaseAdapter {
     /// 登录 Cookie（`MUSIC_U=...`）。空 = 未登录。
     cookie: std::sync::Mutex<Option<String>>,
@@ -67,8 +114,156 @@ impl NeteaseAdapter {
         v.get("songs").and_then(|s| s.get(0)).cloned()
     }
 
+    /// 批量探测的内部实现：返回 `(eapi 结果, 明文结果)`。
+    ///
+    /// 两个都跑会让请求翻倍，所以**只有 eapi 返回空时才需要明文结果** ——
+    /// 由调用方决定用哪个。这里两个都算出来是为了让调用点保持简洁
+    /// （闭包里不能有 `?`），代价只是一次多余的空数组。
+    fn probe_batch(
+        &self,
+        cl: &reqwest::blocking::Client,
+        ids_csv: &str,
+        level: &str,
+    ) -> (Vec<(u64, u32, String)>, Vec<(u64, u32, String)>) {
+        let eapi = self.probe_batch_eapi(cl, ids_csv, level).unwrap_or_default();
+        if !eapi.is_empty() {
+            return (eapi, Vec::new());
+        }
+        let plain = self.probe_batch_plain(cl, ids_csv, level);
+        (Vec::new(), plain)
+    }
+
+    fn probe_batch_eapi(
+        &self,
+        cl: &reqwest::blocking::Client,
+        ids_csv: &str,
+        level: &str,
+    ) -> Option<Vec<(u64, u32, String)>> {
+        use crate::download::eapi;
+        let endpoint = rules::with_rules(|r| rules::endpoint(r, "netease", "streamEapi"));
+        if endpoint.is_empty() {
+            return None;
+        }
+        let encode_type = if level == "dolby" { "mp4" } else { "flac" };
+        let payload = serde_json::json!({
+            "ids": format!("[{ids_csv}]"),
+            "level": level,
+            "encodeType": encode_type,
+            "header": "{\"os\":\"pc\",\"appver\":\"\",\"osver\":\"\",\"deviceId\":\"pyncm!\",\"requestId\":\"0\"}",
+        });
+        let params = eapi::encrypt_params(&endpoint, &payload).ok()?;
+        let mut req = cl
+            .post(&endpoint)
+            .header("Referer", referer())
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .form(&[("params", params)]);
+        for (k, v) in self.auth_headers() {
+            req = req.header(k, v);
+        }
+        let v: Value = req.send().ok()?.json().ok()?;
+        if v.get("code").and_then(|x| x.as_i64()).unwrap_or(-1) != 200 {
+            return None;
+        }
+        Some(collect_batch_items(&v))
+    }
+
+    fn probe_batch_plain(
+        &self,
+        cl: &reqwest::blocking::Client,
+        ids_csv: &str,
+        level: &str,
+    ) -> Vec<(u64, u32, String)> {
+        let url = rules::with_rules(|r| {
+            let tpl = rules::endpoint(r, "netease", "streamBatch");
+            rules::fill(&tpl, &[("ids", ids_csv), ("level", level)])
+        });
+        let mut req = cl.get(&url).header("Referer", referer());
+        for (k, v) in self.auth_headers() {
+            req = req.header(k, v);
+        }
+        match req.send().ok().and_then(|r| r.json::<Value>().ok()) {
+            Some(v) => collect_batch_items(&v),
+            None => Vec::new(),
+        }
+    }
+
     /// 按音质档位问一次播放地址接口，拿到 url + 实际码率
+    ///
+    /// 🔴 **优先走 eapi（POST + 加密 params）**，失败才回退明文 GET。
+    ///
+    /// 为什么：明文的 `music.163.com/api/...` 路径会被渐进式封锁 ——
+    /// 先限速、再返回 `-460`、最后直接空响应。而且封锁后错误信息看起来
+    /// 像「该曲无版权」，极难排查。eapi 是客户端协议，稳定得多。
+    ///
+    /// 保留明文回退的原因：eapi 万一改了密钥/分隔符，不能让整个源彻底不可用；
+    /// 双路径 + 一个能跑就行的策略，比单点依赖更耐操。
     fn player_url(
+        &self,
+        cl: &reqwest::blocking::Client,
+        id: &str,
+        q: Quality,
+    ) -> Option<(String, u64, String, u32)> {
+        // ---- 首选：eapi
+        if let Some(hit) = self.player_url_eapi(cl, id, q) {
+            return Some(hit);
+        }
+        // ---- 回退：明文 GET（改动前的路径，保持可用）
+        self.player_url_plain(cl, id, q)
+    }
+
+    /// eapi 路径：POST 一个加密 `params` 字段。
+    ///
+    /// payload 形状与明文版一致（ids / level / encodeType / header），
+    /// 只是多包一层加密。`header` 里的 `deviceId` 必须是常量
+    /// （这里用 `pyncm!`，社区通行值），否则某些曲目会返回空 url。
+    fn player_url_eapi(
+        &self,
+        cl: &reqwest::blocking::Client,
+        id: &str,
+        q: Quality,
+    ) -> Option<(String, u64, String, u32)> {
+        use crate::download::eapi;
+
+        let (endpoint, level) = rules::with_rules(|r| {
+            (
+                rules::endpoint(r, "netease", "streamEapi"),
+                rules::level(r, "netease", q),
+            )
+        });
+        if endpoint.is_empty() {
+            return None;
+        }
+
+        // encodeType：dolby 用 mp4，其余用 flac（与官方客户端一致）
+        let encode_type = if level == "dolby" { "mp4" } else { "flac" };
+        let payload = serde_json::json!({
+            "ids": format!("[{id}]"),
+            "level": level,
+            "encodeType": encode_type,
+            "header": "{\"os\":\"pc\",\"appver\":\"\",\"osver\":\"\",\"deviceId\":\"pyncm!\",\"requestId\":\"0\"}",
+        });
+        let params = eapi::encrypt_params(&endpoint, &payload).ok()?;
+
+        let mut req = cl
+            .post(&endpoint)
+            .header("Referer", referer())
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .form(&[("params", params)]);
+        for (k, v) in self.auth_headers() {
+            req = req.header(k, v);
+        }
+        let v: Value = req.send().ok()?.json().ok()?;
+
+        // eapi 走错时服务端会回 code != 200，此时不要当成「无版权」
+        let code = v.get("code").and_then(|x| x.as_i64()).unwrap_or(-1);
+        if code != 200 {
+            return None;
+        }
+        parse_player_item(&v)
+    }
+
+    /// 明文 GET 路径（原实现，保留作回退）
+    fn player_url_plain(
         &self,
         cl: &reqwest::blocking::Client,
         id: &str,
@@ -85,19 +280,7 @@ impl NeteaseAdapter {
             req = req.header(k, v);
         }
         let v: Value = req.send().ok()?.json().ok()?;
-        let item = v.get("data")?.get(0)?;
-        let u = item.get("url")?.as_str()?.to_string();
-        if u.is_empty() {
-            return None;
-        }
-        let br = item.get("br").and_then(|x| x.as_u64()).unwrap_or(0);
-        let ty = item
-            .get("type")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
-        let size = item.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
-        Some((u, size, ty, br as u32))
+        parse_player_item(&v)
     }
 
     /// outer 接口兜底：302 到真实 CDN 就算成功
@@ -224,39 +407,15 @@ impl NeteaseAdapter {
         }
         let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
 
+        // 与 `player_url` 同策略：eapi 优先、明文回退。
+        // 批量探测和单曲取地址走同一条协议，避免「搜索结果说有无损、
+        // 点下载却拿不到」这种前后不一致。
         let probe = |level: &str| -> Vec<(u64, u32, String)> {
-            let url = rules::with_rules(|r| {
-                let tpl = rules::endpoint(r, "netease", "streamBatch");
-                rules::fill(&tpl, &[("ids", &list), ("level", level)])
-            });
-            let mut req = cl.get(&url).header("Referer", referer());
-            for (k, v) in self.auth_headers() {
-                req = req.header(k, v);
-            }
-            match req.send().ok().and_then(|r| r.json::<Value>().ok()) {
-                Some(v) => v
-                    .get("data")
-                    .and_then(|d| d.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|item| {
-                                let id = item.get("id").and_then(|x| x.as_u64())?;
-                                let url = item.get("url").and_then(|x| x.as_str()).unwrap_or("");
-                                if url.is_empty() {
-                                    return None;
-                                }
-                                let br = item.get("br").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
-                                let ty = item
-                                    .get("type")
-                                    .and_then(|x| x.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                Some((id, br, ty))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                None => Vec::new(),
+            let (eapi_hit, plain_hit) = self.probe_batch(cl, &list, level);
+            if !eapi_hit.is_empty() {
+                eapi_hit
+            } else {
+                plain_hit
             }
         };
 

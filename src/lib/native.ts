@@ -480,6 +480,18 @@ class NativeEngine {
     return this.lastKnownPosition;
   }
 
+  /**
+   * 引擎最近一次上报的时长（毫秒）。0 表示**还没有可用的曲目**。
+   *
+   * 用途：区分「引擎正在重建/切歌」与「真的卡住」。
+   * 切歌与设备重开期间 `lastDuration` 会被清零（见 `playFile`），
+   * 此时 `pos` 恒为 0 是**正常现象**（采样率协商要 2-8 秒），
+   * 不能据此判定"听不到声音"。
+   */
+  getKnownDuration() {
+    return this.lastDuration;
+  }
+
   onSpectrum(cb: (f: SpectrumFrame) => void) {
     this.spectrumListeners.add(cb);
     return () => {

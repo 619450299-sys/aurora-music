@@ -28,6 +28,11 @@ interface AppState {
   removeSongs(ids: string[]): Promise<void>;
   removeFromPlaylist(playlistId: string, songId: string): Promise<void>;
   addToPlaylist(playlistId: string, songIds: string[]): Promise<void>;
+  /**
+   * 重排当前列表（拖拽排序）。`songIds` 是可见前 N 首的新顺序。
+   * 后端落盘后 applySnapshot 会 `setQueue`（按 playingId 重新定位 index）。
+   */
+  reorderSongs(dirId: string, songIds: string[]): Promise<void>;
   attachLyric(songId: string, path: string): Promise<void>;
   /** 待处理的体检问题总数。0 = 侧边栏不显示红点。 */
   healthIssues: number;
@@ -223,6 +228,14 @@ export const useApp = create<AppState>((set, get) => ({
     const snap = await api.addToPlaylist(playlistId, songIds);
     get().applySnapshot(snap);
     toast.success(`已添加 ${songIds.length} 首到歌单`);
+  },
+
+  async reorderSongs(dirId, songIds) {
+    // 后端落盘 → 回快照 → applySnapshot 会 setQueue。
+    // setQueue 用 findIndex(playingId) 重新定位 index，所以正在播的那首
+    // 不会因为顺序变了而"指错"。
+    const snap = await api.reorderSongs(dirId, songIds);
+    get().applySnapshot(snap);
   },
 
   async attachLyric(songId, path) {

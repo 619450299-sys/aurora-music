@@ -74,6 +74,17 @@ export interface BootSoundHandle {
    *    如果新文件比当前进度还短，就从头播（否则会卡在末尾）。
    */
   switchSrc: (src: string) => void;
+  /**
+   * 自然播完时回调（不含手动 stop / kill）。
+   *
+   * 用途：设置页的「试听」按钮要在音频**真的播完**时变回「试听」。
+   *
+   * 🔴 不能用「固定时长定时器」代替 —— 早期实现按 20 秒上限定时器复位，
+   *    试听一首 3 秒的音频，按钮要多挂 17 秒才恢复，用户会以为还在播。
+   *
+   * 可多次注册；音频已结束才注册的话**不会**被调用（那时该看自己的状态）。
+   */
+  onEnded: (cb: () => void) => void;
 }
 
 /**
@@ -199,6 +210,12 @@ export function playBootSound(src: string, volume = 1): BootSoundHandle {
     cleanup();
   };
 
+  /** 自然播完的订阅者。手动 stop/kill **不**触发（那是用户主动行为）。 */
+  const endedCallbacks = new Set<() => void>();
+  const onEnded = (cb: () => void) => {
+    endedCallbacks.add(cb);
+  };
+
   /**
    * 无缝换源。
    *
@@ -253,6 +270,17 @@ export function playBootSound(src: string, volume = 1): BootSoundHandle {
         if (!stopped) {
           stopped = true;
           cleanup();
+          // 通知订阅者（设置页的试听按钮据此复位）。
+          // 先 cleanup 再回调：回调里可能会立刻再点一次播放，
+          // 此时旧句柄必须已经释放干净，否则两路音频叠着响。
+          endedCallbacks.forEach((cb) => {
+            try {
+              cb();
+            } catch {
+              /* 单个订阅者出错不影响其它 */
+            }
+          });
+          endedCallbacks.clear();
         }
       },
       { once: true },
@@ -261,5 +289,5 @@ export function playBootSound(src: string, volume = 1): BootSoundHandle {
     console.warn("[bootSound] 播放失败", e);
   }
 
-  return { stop, kill, setVolume, switchSrc };
+  return { stop, kill, setVolume, switchSrc, onEnded };
 }

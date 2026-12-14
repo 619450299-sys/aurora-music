@@ -14,6 +14,9 @@ import type {
   SearchResponse,
   Snapshot,
   SnifferRulesInfo,
+  EndpointList,
+  DiagnoseResult,
+  UpdateCheck,
   TrackMeta,
   DeleteReport,
   EnrichApplyItem,
@@ -194,6 +197,12 @@ export const api = {
     invoke<Snapshot>("add_to_playlist", { playlistId, songIds }),
   removeFromPlaylist: (playlistId: string, songId: string) =>
     invoke<Snapshot>("remove_from_playlist", { playlistId, songId }),
+  /**
+   * 重排列表顺序（拖拽排序落盘）。`dirIds` = LIBRARY_ID 时重排「全部音乐」，
+   * 否则重排对应歌单。`songIds` 只传可见前 N 首的新顺序，后端会补回其余。
+   */
+  reorderSongs: (dirId: string, songIds: string[]) =>
+    invoke<Snapshot>("reorder_songs", { dirId, songIds }),
 
   readLyrics: (path: string) =>
     invoke<ParsedLyrics>("read_lyrics", { path }),
@@ -219,12 +228,32 @@ export const api = {
 
   // ---- 嗅探规则（前端配置、后端执行）----
   snifferRulesGet: () => invoke<SnifferRulesInfo>("sniffer_rules_get"),
+  /** 端点诊断清单：默认视图的数据源，只读 */
+  snifferEndpoints: () => invoke<EndpointList>("sniffer_endpoints"),
+  /** 一键诊断：并发测三平台，返回分层结论（决定引导用户做什么） */
+  snifferDiagnose: (probeKeyword?: string) =>
+    invoke<DiagnoseResult>("sniffer_diagnose", { probeKeyword: probeKeyword ?? null }),
   snifferRulesValidate: (json: string) =>
     invoke<{ ok: boolean; errors: string[] }>("sniffer_rules_validate", { json }),
-  snifferRulesSet: (json: string) => invoke<boolean>("sniffer_rules_set", { json }),
+  /**
+   * 保存规则。后端默认会**先实测连通性**，测不通直接拒绝。
+   * `requireConnectivity=false` 仅供高级用户明确跳过。
+   */
+  snifferRulesSet: (json: string, opts?: { requireConnectivity?: boolean; probeKeyword?: string }) =>
+    invoke<boolean>("sniffer_rules_set", {
+      json,
+      requireConnectivity: opts?.requireConnectivity ?? true,
+      probeKeyword: opts?.probeKeyword ?? null,
+    }),
   snifferRulesReset: () => invoke<boolean>("sniffer_rules_reset"),
   snifferRulesTest: (platform: string, probe: string) =>
     invoke<string>("sniffer_rules_test", { platform, probe }),
+
+  // ---- 版本检查（L2：只检查 + 提示，不自动安装）----
+  /** 手动检查更新（启动时后端也会自动查一次并主动推事件） */
+  updateCheck: () => invoke<UpdateCheck>("update_check"),
+  /** 当前软件版本号 */
+  appVersion: () => invoke<string>("app_version"),
 
   // ---- 网络导入（解析 → 入队 → 事件驱动进度）----
   resolveLink: (text: string) => invoke<RemoteSong>("resolve_link", { text }),

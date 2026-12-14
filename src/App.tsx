@@ -313,7 +313,15 @@ export default function App() {
     btn.disabled = !ready;
     btn.classList.toggle("is-waiting", !ready);
 
+    /**
+     * 幕布离场。**必须幂等** —— 现在有两个入口（按钮 click、document 冒泡），
+     * 快速连点/点按钮时两边都会调过来。重复执行会叠出多次 stopSound 与
+     * 多个 720ms 后的 remove（第二次 remove 已无节点，无害但浪费）。
+     */
+    let left = false;
     const leave = () => {
+      if (left) return;
+      left = true;
       // 🔴 先收音：用户可能 1 秒就点进来，后面十几秒的音乐不能再冒出来。
       //    0.7s 淡出，与 `.leaving` 的 0.7s 过渡完全同步 —— 画面暗下去的同时声音收掉。
       stopSound(0.7);
@@ -348,6 +356,25 @@ export default function App() {
     // 键盘：Enter / Space 都能触发（button 原生支持，这里只补一层保险）
     btn.addEventListener("click", onClick);
 
+    /**
+     * 点击画面任意处跳过开场。
+     *
+     * 🔴 之前只有按钮可点 —— 而幕布上唯一 pointer-events:auto 的元素就是
+     *    那个按钮，其余全是 none（防止幕布卡住时挡点击）。所以「点别处」
+     *    什么都不会发生，而用户以为随便点都能跳过（页面上写着提示）。
+     *
+     *    这里在 document 上挂一个冒泡监听：幕布还在时，任何点击都触发离开。
+     *    用 document 而不是 #boot —— 幕布 pointer-events:none，收不到事件。
+     *    挂冒泡阶段 + 检查 `e.target` 不在按钮内，避免按钮自己的 click
+     *    和这里重复触发（leave 有 own 守卫，但双份 stopSound 会出问题）。
+     */
+    const onDocClick = (e: MouseEvent) => {
+      if (!document.getElementById("boot")) return;   // 幕布已移除
+      if (e.target instanceof Node && btn.contains(e.target)) return; // 交给 onClick
+      onClick();
+    };
+    document.addEventListener("click", onDocClick);
+
     // 兜底：如果用户 30 秒没点，且 ready 早就绪，仍然**不自动关**，
     // 只在控制台提示一次，方便排查"用户以为卡住了"的反馈。
     const hint = window.setTimeout(() => {
@@ -367,6 +394,7 @@ export default function App() {
 
     return () => {
       btn.removeEventListener("click", onClick);
+      document.removeEventListener("click", onDocClick);
       window.clearTimeout(hint);
       if (autoTimer) window.clearTimeout(autoTimer);
       unsubSound();
@@ -402,6 +430,38 @@ export default function App() {
       window.clearTimeout(timer);
       unlisten?.();
     };
+  }, []);
+
+  // ------------------------------------------------------------- 关窗前把设置写盘
+  //
+  // 🔴 `settings.set()` 有 320ms 尾随防抖（拖动滑块时避免频繁写盘）。
+  //    以前只有 TitleBar 的 X 按钮会先 `flush()` 再退出；
+  //    用 **Alt+F4 / 任务栏关闭 / 系统关机** 走的是后端的 CloseRequested
+  //    直通路径 —— 防抖里还没落盘的那一次改动（音量、窗口尺寸、
+  //    刚点的某个开关）就直接丢了。
+  //
+  //    现在后端在 CloseRequested 里 `prevent_close()` 并推
+  //    `app-close-requested` 事件，这里收到后 flush → quit。
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen("app-close-requested", () => {
+      void (async () => {
+        try {
+          await useSettings.getState().flush();
+        } catch {
+          /* 写盘失败也得能退出 */
+        }
+        try {
+          await api.quit();
+        } catch {
+          // 老后端没有 quit 命令时兜底关闭
+          await getCurrentWindow().close().catch(() => {});
+        }
+      })();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
   }, []);
 
   // ------------------------------------------------------------- 记住最后播放
@@ -454,6 +514,29 @@ export default function App() {
       });
     return () => unlisten?.();
   }, [importFiles, importFolder]);
+
+  // ------------------------------------------------------------- 禁用空白处右键菜单
+  //
+  // WebView2 的默认右键菜单里有「刷新 / 另存为 / 打印 / 检查」这些浏览器项，
+  // 桌面播放器里出现不合适（用户反馈）。
+  //
+  // 🔴 只保留输入框的原生菜单：只有它真正需要「复制 / 粘贴 / 拼写检查」。
+  //    按钮、列表、歌词等一律禁掉 —— 它们右键出来也就是浏览器菜单，没意义。
+  //
+  // ⚠️ 不会误伤自定义右键菜单：QueuePanel 的歌单/歌曲右键菜单走
+  //    `menu.open()`，里面有 `e.stopPropagation()`，事件到不了 document，
+  //    这里的监听根本收不到（见 ui/ContextMenu.tsx）。
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t) return;
+      // 输入类元素保留原生菜单
+      if (t.closest("input, textarea, [contenteditable='true']")) return;
+      e.preventDefault();
+    };
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
+  }, []);
 
   // ------------------------------------------------------------- 快捷键
   useEffect(() => {

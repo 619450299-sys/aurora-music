@@ -84,8 +84,25 @@ export function BootSoundImport() {
       const h = playBootSound(src, 0.85);
       previewRef.current = h;
       setPlaying(true);
-      // 播完自动复位按钮状态。用定时器而不是 ended 事件 ——
-      // 句柄没暴露 ended，而这里只需要"看起来播完了"。
+
+      // 音频**真的**播完就复位成「试听」。
+      //
+      // 🔴 早期实现用固定定时器（PREVIEW_MAX_MS = 20.5s）复位，理由是
+      //    "句柄没暴露 ended"。后果：试听一首 3 秒的音频，音频早就播完了，
+      //    按钮却还挂着「停止」17 秒 —— 用户以为还在放，得再点一次才停，
+      //    这是明确的体验缺陷（用户反馈原话）。
+      //    现在句柄提供了 onEnded，按真实结束时间复位。
+      h.onEnded(() => {
+        // 只复位**当前这一次**试听：用户可能已经点了别的音频/停止，
+        // 那个句柄赋的 previewRef 已经变了，不能误清新状态。
+        if (previewRef.current === h) {
+          previewRef.current = null;
+          setPlaying(false);
+        }
+      });
+
+      // 兜底：万一 ended 没来（解码异常、音频被截断、浏览器不触发），
+      // 仍然在时长上限后复位，避免按钮永久卡在「停止」。
       window.setTimeout(() => {
         if (previewRef.current === h) {
           previewRef.current = null;

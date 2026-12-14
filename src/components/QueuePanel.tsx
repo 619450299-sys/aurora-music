@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Disc3,
+  GripVertical,
   ListMusic,
   MoreHorizontal,
   Pause,
@@ -114,6 +115,45 @@ export function QueuePanel({
   const [newName, setNewName] = useState("");
   const menu = useContextMenu();
 
+  // ---------------------------------------------------------------- 拖拽排序
+  //
+  // ⚠️ 用 **pointer 事件** 手写，**不用 HTML5 的 draggable/dragstart**。
+  //
+  //    原因：Tauri 2 默认 `dragDropEnabled: true`，在 Windows 上会替换
+  //    WebView2 的拖放处理器 —— HTML5 DnD 的 dragstart/dragover/drop
+  //    **全部收不到**（Tauri 文档原话："Disabling it is required to use
+  //    HTML5 drag and drop on the frontend on Windows"）。
+  //    而关掉它会让「拖文件进应用导入」失效（onDragDropEvent 收不到）。
+  //    两者只能选一个，所以排序这边绕开 HTML5 DnD。
+  //    鼠标事件不受 handler 替换影响 → 两个功能都能用。
+  //
+  // 只允许「默认顺序」时拖：搜索/表头排序时视图与真实顺序不一致，
+  // 拖动会让人以为"怎么拖都不动"。canDrag = 两者都没开才允许。
+  //
+  // 状态：
+  //   dragFrom = 被拖的歌曲 id
+  //   dragOver = 当前落点（哪首歌的上/下方）→ 画插入指示线
+  const reorderSongs = useApp((s) => s.reorderSongs);
+  const [dragFrom, setDragFrom] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<{ id: string; pos: "before" | "after" } | null>(null);
+  const canDrag = !query.trim() && !sort.key;
+
+  /** 正在拖的行元素列表（用于 pointermove 时判断位置）。
+      每次 move 都重新查，避免拖拽中途列表被过滤/重排后引用过期。 */
+  const rowEls = (): HTMLElement[] =>
+    Array.from(document.querySelectorAll<HTMLElement>("[data-song-row]"));
+
+  /** 根据鼠标位置找落点：在某个行的上半 → before，下半 → after。 */
+  const hitRow = (y: number): { id: string; pos: "before" | "after" } | null => {
+    for (const el of rowEls()) {
+      const r = el.getBoundingClientRect();
+      if (y >= r.top && y <= r.bottom) {
+        return { id: el.dataset.songRow ?? "", pos: y < r.top + r.height / 2 ? "before" : "after" };
+      }
+    }
+    return null;
+  };
+
   // 歌单胶囊是否溢出（决定要不要在右缘加渐隐提示）
   const stripRef = useRef<HTMLDivElement>(null);
   const [stripOverflow, setStripOverflow] = useState(false);
@@ -205,6 +245,70 @@ export function QueuePanel({
   }, [songs, query, sort]);
 
   const totalMs = useMemo(() => songs.reduce((acc, s) => acc + (s.duration || 0), 0), [songs]);
+
+  // ---- 拖拽落盘 ----
+  //
+  // 只重排**可见的前 MAX_ROWS 首**（跟渲染一致）。后端会把没提到的
+  // 部分按原相对顺序补回尾部，所以 400+ 首的歌单不会丢歌。
+  const dropAt = (targetId: string, pos: "before" | "after") => {
+    const fromId = dragFrom;
+    setDragFrom(null);
+    setDragOver(null);
+    if (!fromId || fromId === targetId) return;
+
+    // 以「可见列表」为准（与 UI 显示顺序一致）
+    const visible = filtered.slice(0, MAX_ROWS);
+    const ids = visible.map((s) => s.id);
+    const from = ids.indexOf(fromId);
+    const target = ids.indexOf(targetId);
+    if (from < 0 || target < 0) return;
+
+    // 先摘出被拖的那首，再插到目标的前/后
+    ids.splice(from, 1);
+    const t = ids.indexOf(targetId);
+    ids.splice(pos === "before" ? t : t + 1, 0, fromId);
+
+    void reorderSongs(currentId, ids);
+  };
+
+  // ---- 拖拽的 pointer 生命周期 ----
+  //
+  // 拖拽期间在 document 上挂 move/up（不挂在行上 —— 鼠标移出该行就丢了）。
+  // pointerup 里用「最后一次 dragOver」落盘；没经过任何行（拖到列表外）则取消。
+  useEffect(() => {
+    if (!dragFrom) return;
+    const onMove = (e: PointerEvent) => {
+      const hit = hitRow(e.clientY);
+      setDragOver((prev) => {
+        if (!hit) return null; // 移出所有行 → 清掉插入线
+        if (prev && prev.id === hit.id && prev.pos === hit.pos) return prev; // 没变，避免重渲染
+        return hit;
+      });
+    };
+    const onUp = () => {
+      if (dragOver) dropAt(dragOver.id, dragOver.pos);
+      else {
+        setDragFrom(null);
+        setDragOver(null);
+      }
+    };
+    // pointercancel：窗口失焦 / 系统打断 → 当作取消
+    const onCancel = () => {
+      setDragFrom(null);
+      setDragOver(null);
+    };
+    document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onCancel);
+    return () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onCancel);
+    };
+    // dropAt 依赖 filtered/currentId/reorderSongs，每次渲染重建没关系 ——
+    // 拖拽期间列表不会变，用到的都是当次渲染的闭包值。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragFrom, dragOver, filtered, currentId, reorderSongs]);
 
   const doImportFiles = async () => {
     const picked = await openDialog({
@@ -488,6 +592,8 @@ export function QueuePanel({
           <div className="flex flex-col gap-0.5 pb-2">
             {filtered.slice(0, MAX_ROWS).map((song, i) => {
               const isCurrent = currentSong?.id === song.id;
+              // 插入指示线：拖到这一行时，看落点在它上方还是下方
+              const overPos = dragOver?.id === song.id ? dragOver.pos : null;
               return (
                 <SongRow
                   key={song.id}
@@ -502,6 +608,14 @@ export function QueuePanel({
                     else void playIndex(songs.findIndex((s) => s.id === song.id));
                   }}
                   onContext={(e) => rowMenu(e, song)}
+                  // ---- 拖拽（pointer 实现，见 dragFrom 的注释） ----
+                  canDrag={canDrag}
+                  dragging={dragFrom === song.id}
+                  dropIndicator={overPos}
+                  onHandleDown={() => setDragFrom(song.id)}
+                  // 拖拽中禁止悬停详情：否则鼠标扫过的每一行都会在
+                  // 220ms 后各弹一张卡片，叠成一堆（用户反馈截图）。
+                  hoverEnabled={!dragFrom}
                 />
               );
             })}
@@ -606,6 +720,11 @@ function SongRow({
   playing,
   onPlay,
   onContext,
+  canDrag,
+  dragging,
+  dropIndicator,
+  onHandleDown,
+  hoverEnabled,
 }: {
   song: Song;
   num: number;
@@ -613,12 +732,26 @@ function SongRow({
   playing: boolean;
   onPlay(): void;
   onContext(e: React.MouseEvent): void;
+  /** 只有「默认顺序」时才能拖（搜索/表头排序时禁） */
+  canDrag: boolean;
+  /** 正在被拖的那一行（半透明） */
+  dragging: boolean;
+  /** 这一行上方 / 下方要画插入线 */
+  dropIndicator: "before" | "after" | null;
+  /** 鼠标按住拖拽手柄 → 开始拖 */
+  onHandleDown(): void;
+  /** 是否允许弹悬停详情（拖拽中为 false —— 否则扫过的行会叠一堆卡片） */
+  hoverEnabled: boolean;
 }) {
   // 悬停详情：鼠标停留 220ms 才出，避免扫过列表时闪
   const hasCover = useHasCover(song.filepath);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const timer = useRef<number>(0);
   const showDetail = (e: React.MouseEvent) => {
+    // 拖拽中不弹详情：鼠标从一行扫到另一行时，每行都会起一个 220ms 定时器，
+    // 又都不会触发 mouseleave → 定时器全到期 → 一堆卡片叠在屏幕上
+    // （用户实测截图）。hoverEnabled 为 false 时直接不排定时器。
+    if (!hoverEnabled) return;
     const { clientX: x, clientY: y } = e;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setHover({ x, y }), 220);
@@ -629,6 +762,15 @@ function SongRow({
   };
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
+  // 一旦进入拖拽（或从可悬停切到不可悬停），立刻清掉已经挂着的详情卡，
+  // 否则拖起来之后那张卡还悬在半空。
+  useEffect(() => {
+    if (!hoverEnabled) {
+      window.clearTimeout(timer.current);
+      setHover(null);
+    }
+  }, [hoverEnabled]);
+
   return (
     <div
       onDoubleClick={onPlay}
@@ -636,12 +778,20 @@ function SongRow({
       onMouseEnter={showDetail}
       onMouseMove={showDetail}
       onMouseLeave={hideDetail}
+      // data-song-row：pointermove 时据此定位「鼠标在哪一行」
+      // （见 QueuePanel 的 hitRow；不要用 draggable，Tauri 会拦 HTML5 DnD）
+      data-song-row={song.id}
       className={cn(
         // 行高 38：用户两次要求收紧，从 50 → 44 → 38。
         // 38 + 28px 封面 = 上下各 5px，是「还能看清封面、但不浪费纵向空间」的下限。
         // 再小封面就要缩到 24，一排放 8-9 首也认不清了。
-        "group flex h-[38px] cursor-pointer items-center gap-2 rounded-[10px] px-2 transition-colors duration-200",
-        active ? "bg-white/62 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]" : "hover:bg-white/35"
+        "group relative flex h-[38px] cursor-pointer items-center gap-2 rounded-[10px] px-2 transition-colors duration-200",
+        active ? "bg-white/62 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]" : "hover:bg-white/35",
+        // 被拖的那行淡出，提示"它正在移动"
+        dragging && "opacity-35",
+        // 落点插入线：上边界 / 下边界一条强调色细线
+        dropIndicator === "before" && "before:absolute before:inset-x-1 before:top-0 before:h-[2px] before:rounded-full before:bg-accent",
+        dropIndicator === "after" && "after:absolute after:inset-x-1 after:bottom-0 after:h-[2px] after:rounded-full after:bg-accent"
       )}
     >
       {/* 封面 / 序号二选一，宽度固定 —— 切换时整行不跳动。
@@ -729,6 +879,30 @@ function SongRow({
       <span className="shrink-0 text-[10.5px] font-medium tabular-nums text-ink-3">
         {song.duration > 0 ? formatTime(song.duration) : "--:--"}
       </span>
+
+      {/* 拖拽手柄：放在**最右侧、时长之后**（原来是插在最左边，会凭空多出
+          一列 16px，整列封面右移 — 用户说"前面留着一块空白视觉上不对劲"）。
+          收在这里和「…」按钮并排，都是 hover 才显形，不占常驻宽度。
+
+          🔴 用 span 不用 button —— 避免多一个 tab 焦点、也不触发按钮语义。
+          🔴 拖拽**只能从这里开始**（onPointerDown）——
+             整行 pointerdown 会和「点击播放 / 右键菜单」抢事件。
+          只有默认顺序时才有（canDrag），筛选/表头排序时整个不渲染。 */}
+      {canDrag && (
+        <span
+          className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-ink-3/55 opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing"
+          title="拖动调整顺序"
+          aria-hidden
+          onPointerDown={(e) => {
+            // 只认鼠标左键（中键/右键不触发拖拽）
+            if (e.button !== 0) return;
+            e.preventDefault(); // 阻止文字选择/默认拖拽
+            onHandleDown();
+          }}
+        >
+          <GripVertical size={13} strokeWidth={2} />
+        </span>
+      )}
 
       <button
         className="icon-btn h-6 w-6 opacity-0 transition-opacity group-hover:opacity-100"
