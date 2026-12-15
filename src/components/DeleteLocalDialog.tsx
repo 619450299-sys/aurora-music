@@ -1,4 +1,3 @@
-import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import type { Song } from "@/lib/types";
@@ -108,13 +107,6 @@ export function DeleteLocalDialog({ targets, onClose }: Props) {
             </p>
           </div>
         ))}
-      </div>
-
-      <div className="mt-2 flex items-start gap-1.5 text-[10.5px] leading-relaxed text-ink-3">
-        <TriangleAlert size={11} className="mt-[2px] shrink-0" />
-        <span>
-          正在播放的文件会先自动暂停；时长不符、不在导入目录等异常只作提示，不阻止删除。
-        </span>
       </div>
     </Dialog>
   );

@@ -161,8 +161,7 @@ export function SnifferRulesPanel() {
           {devOpen && <Badge tone="accent">开发者功能已展开</Badge>}
         </div>
         <p className="mt-1 text-[10.5px] leading-relaxed text-ink-3">
-          下载不出声、搜不到歌时，点下面的按钮自动检查三个平台。
-          它会告诉你是「没登录」「要会员」还是「接口真的坏了」。
+          下载不出声、搜不到歌时，点下方一键检测三个平台。
         </p>
       </div>
 
@@ -332,17 +331,19 @@ export function SnifferRulesPanel() {
           </div>
         )}
 
-        {/* 入口按钮：收起态由 mt-auto 贴容器底部；
-            展开态在开发者视图下方，因为内容变长整页滚动，
-            此时不做 sticky —— sticky 会盖住上方的「校验并保存」
-            按钮（实测截图确认过），反而是缺陷。 */}
-        <button
-          ref={devBtnRef}
-          onClick={() => setDevOpen((v) => !v)}
-          className="w-full rounded-inner border border-dashed border-white/50 py-1.5 text-[9.5px] text-ink-3/70 transition hover:border-white/80 hover:text-ink-3"
-        >
-          {devOpen ? "收起开发者功能" : "开发者功能"}
-        </button>
+        {/* 入口：收起态贴容器底部，平时只显示文字（无边框），
+            鼠标 hover 才浮现白色胶囊底；展开态在开发者视图下方。
+            外层用 flex 居中 —— button 自身是 w-fit，在 block 容器里 mx-auto
+            不会居中，得靠父级 justify-center。 */}
+        <div className="flex justify-center">
+          <button
+            ref={devBtnRef}
+            onClick={() => setDevOpen((v) => !v)}
+            className="rounded-full px-3 py-1 text-[10px] font-medium text-ink-3/70 transition-colors hover:bg-white hover:text-ink-2 hover:shadow-[0_8px_18px_-12px_rgba(30,32,80,0.5)]"
+          >
+            {devOpen ? "收起开发者功能" : "开发者功能"}
+          </button>
+        </div>
       </div>
     </div>
   );

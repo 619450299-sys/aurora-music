@@ -178,9 +178,6 @@ export function EffectsPanel({ open, onClose, anchor }: Props) {
 
         <div className="mt-3 rounded-inner border border-white/60 bg-white/45 px-4 py-3">
           <p className="text-[11.5px] font-semibold text-ink-2">动态处理链</p>
-          <p className="mt-0.5 text-[10px] leading-snug text-ink-3">
-            顺序：次声 → 动态低频 → 谐波激励 → 压缩 → 加宽 → 混响。滑块改变强度，0 = 关闭。
-          </p>
           <div className="mt-2.5 space-y-2">
             {(
               [
@@ -229,10 +226,7 @@ export function EffectsPanel({ open, onClose, anchor }: Props) {
         </div>
       </ScrollBody>
 
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--line)] px-6 py-4">
-        <p className="text-[10.5px] leading-relaxed text-ink-3">
-          拖动频段只改 EQ；动态链强度可以单独调，切换预设会重置。
-        </p>
+      <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--line)] px-6 py-4">
         <Button variant="glass" size="sm" onClick={() => setGains(new Array(BAND_COUNT).fill(0))}>
           <RotateCcw size={12} strokeWidth={2.2} /> 归零
         </Button>

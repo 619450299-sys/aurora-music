@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Disc3, Library, Settings2, SlidersHorizontal, Stethoscope, Subtitles } from "lucide-react";
+import { Disc3, Library, Settings2, SlidersHorizontal, Stethoscope, Subtitles, Trophy } from "lucide-react";
 import { api } from "@/lib/api";
 import { useApp } from "@/store/app";
 import { usePlayer } from "@/store/player";
+import { useAchievements } from "@/store/achievements";
+import { unreadAchievementIds } from "@/lib/achievements";
 import { toast } from "@/store/toast";
 import { LIBRARY_ID } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -12,6 +14,8 @@ interface Props {
   onOpenEffects(anchor?: HTMLElement): void;
   /** 传回触发按钮本身，弹窗以它为锚点「长出来 / 缩回去」 */
   onOpenDownload(anchor?: HTMLElement): void;
+  /** 听歌成就（插在 音效 / 导入 之间）—— 居中大弹窗，锚点按钮用于从按钮方向展开/收回 */
+  onOpenAchievements(anchor?: HTMLElement): void;
   /** 传回触发按钮本身，弹窗以它为锚点「长出来 / 缩回去」 */
   onOpenSettings(anchor?: HTMLElement): void;
   onOpenHealth(anchor?: HTMLElement): void;
@@ -20,6 +24,7 @@ interface Props {
 export function Sidebar({
   onOpenEffects,
   onOpenDownload,
+  onOpenAchievements,
   onOpenSettings,
   onOpenHealth,
 }: Props) {
@@ -28,6 +33,11 @@ export function Sidebar({
   const setLyricsWindowOpen = usePlayer((s) => s.setLyricsWindowOpen);
   // 体检发现的待处理问题数（启动时静默扫一次，见 useHealthPing）
   const healthIssues = useApp((s) => s.healthIssues);
+  // 成就未读红点：有「已达成但没点开过详情卡」的成就就亮（纯圆点，不显示数字）
+  const achTick = useAchievements((s) => s.tick);
+  const achData = useAchievements((s) => s.data);
+  void achTick;
+  const hasUnreadAchievement = unreadAchievementIds(achData).length > 0;
 
   // 版本号从后端读（唯一来源 = Cargo.toml），避免代码里另有一份会忘同步
   const [version, setVersion] = useState("");
@@ -97,6 +107,13 @@ export function Sidebar({
         anchor
         icon={<SlidersHorizontal size={17} strokeWidth={2} />}
         onClick={(e) => onOpenEffects(e.currentTarget)}
+      />
+      <RailButton
+        label="成就"
+        anchor
+        dot={hasUnreadAchievement}
+        icon={<Trophy size={17} strokeWidth={2} />}
+        onClick={(e) => onOpenAchievements(e.currentTarget)}
       />
       <RailButton
         label="导入"

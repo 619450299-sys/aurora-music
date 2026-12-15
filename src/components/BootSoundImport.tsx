@@ -22,7 +22,7 @@
  *    导入成功后立即改为播新导入的，用户不用重启就能验收效果。
  */
 
-import { FolderOpen, Play, RotateCcw, Square, Upload } from "lucide-react";
+import { Play, RotateCcw, Square, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, mediaUrl } from "@/lib/api";
@@ -179,20 +179,8 @@ export function BootSoundImport() {
 
   return (
     <div className="mt-2.5 rounded-[10px] border border-white/55 bg-white/35 p-2.5">
-      {/* 当前状态 */}
-      <div className="flex items-center gap-1.5 text-[10.5px] leading-relaxed text-ink-3">
-        <span className={customPath ? "text-accent-deep" : ""}>
-          {customPath ? "当前：自定义音频" : "当前：内置主题音"}
-        </span>
-        {customPath && (
-          <span className="truncate opacity-70" title={customPath}>
-            · {customPath.split(/[\\/]/).pop()}
-          </span>
-        )}
-      </div>
-
       {/* 操作按钮 */}
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         <Button size="xs" variant="soft" onClick={pickAndImport} disabled={busy}>
           <Upload size={11} strokeWidth={2.4} />
           {customPath ? "更换音频" : "导入音频"}
@@ -211,14 +199,7 @@ export function BootSoundImport() {
         )}
       </div>
 
-      {/* 限制说明 —— 必须在选择前就写清楚，否则用户白选一次 */}
-      <p className="mt-2 flex items-start gap-1 text-[10px] leading-relaxed text-ink-3/80">
-        <FolderOpen size={10} className="mt-[2px] shrink-0" strokeWidth={2} />
-        <span>
-          支持 mp3 / m4a / wav，时长 {MIN_SECONDS}~{MAX_SECONDS} 秒。
-          超长或过短会直接拒绝并提示具体原因。
-        </span>
-      </p>
+      {/* 限制说明：用户嫌小字碍眼已去掉；不满足时长/格式时由导入失败弹窗提示具体原因。 */}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import appIcon from "@/assets/app-icon.png";
-import { Cloud, Code2, ExternalLink, FolderOpen, Info, Keyboard, Palette, RefreshCw, ShieldAlert, Speaker, Subtitles, Type, Volume2 } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronDown, Cloud, Code2, ExternalLink, FolderOpen, Info, Keyboard, Palette, RefreshCw, Speaker, Subtitles, Type, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import {
@@ -87,9 +88,20 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
     if (open && initialTab) setTab(initialTab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  // 「听不到声音？按顺序排查」可折叠，默认收起。从播放页点「听不到声音？点这里」
+  // 跳进来（initialTab === "about"）时自动展开，免得用户还要再点一次。
+  const [silentHelpOpen, setSilentHelpOpen] = useState(false);
+  useEffect(() => {
+    if (open && initialTab === "about") setSilentHelpOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  // 关于页底部「联系开发者」：点击后原地变成微信号，不跳转、不引用任何功能。
+  const [showWechat, setShowWechat] = useState(false);
+  useEffect(() => {
+    if (open) setShowWechat(false); // 每次打开设置重置回「联系开发者」
+  }, [open]);
   const settings = useSettings();
   const dataDir = useApp((s) => s.dataDir);
-  const songs = useApp((s) => s.songs.length);
   const setLyricsWindowOpen = usePlayer((s) => s.setLyricsWindowOpen);
 
   // 关于页：真实版本号（唯一来源 = Cargo.toml）+ 手动检查更新
@@ -273,17 +285,12 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
           <div className="rounded-inner border border-white/60 bg-white/40 p-3">
             <div className="min-w-0">
               <p className="text-[11.5px] font-semibold text-ink-2">关闭窗口时</p>
-              <p className="mt-1 text-[10.5px] leading-relaxed text-ink-3">
-                最小化到托盘（默认）：点 X / Alt+F4 只隐藏主窗口，音乐继续播放，可在托盘图标恢复或退出。
-                <br />
-                关窗退出：直接退出软件并停止播放（等价于原来的行为）。
-              </p>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               {(
                 [
-                  { key: "tray", name: "最小化到托盘", desc: "推荐 · 后台继续播放" },
-                  { key: "exit", name: "关窗退出", desc: "直接关闭软件" },
+                  { key: "tray", name: "最小化到托盘" },
+                  { key: "exit", name: "关窗退出" },
                 ] as const
               ).map((opt) => {
                 const active = closeAction === opt.key;
@@ -292,29 +299,23 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
                     key={opt.key}
                     onClick={() => settings.set("closeAction", opt.key)}
                     className={cn(
-                      "rounded-inner border px-3 py-2 text-left transition-all duration-200",
+                      "rounded-inner border px-3 py-2 text-center transition-all duration-200",
                       active
                         ? "border-transparent bg-white shadow-[0_10px_22px_-14px_rgba(30,32,80,0.55)]"
                         : "border-white/50 bg-white/35 hover:bg-white/60"
                     )}
                   >
                     <span className="block text-[11.5px] font-semibold text-ink">{opt.name}</span>
-                    <span className="mt-0.5 block text-[10px] text-ink-3">{opt.desc}</span>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* ③ 开场动画自动跳转 */}
-          <div className="flex items-start gap-3 rounded-inner border border-white/60 bg-white/40 p-3">
+          {/* ③ 开场动画自动跳转：只有单行文本 + Switch，用 items-center 上下居中 */}
+          <div className="flex items-center gap-3 rounded-inner border border-white/60 bg-white/40 p-3">
             <div className="min-w-0 flex-1">
               <p className="text-[11.5px] font-semibold text-ink-2">开场动画自动跳转</p>
-              <p className="mt-1 text-[10.5px] leading-relaxed text-ink-3">
-                关闭时（默认）：动画第一轮播完后停在启动页，需点击「推门而入」进入。
-                <br />
-                开启时：第一轮动画播完自动进入主界面，不用手动点击。
-              </p>
             </div>
             <Switch
               checked={bootAutoEnter}
@@ -327,23 +328,6 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
           <div className="flex items-start gap-3 rounded-inner border border-white/60 bg-white/40 p-3">
             <div className="min-w-0 flex-1">
               <p className="text-[11.5px] font-semibold text-ink-2">开场主题音</p>
-              <p className="mt-1 text-[10.5px] leading-relaxed text-ink-3">
-                启动页播放一段品牌主题音乐，与动画同步起播。
-                <br />
-                不循环：播完即止。开启「开场动画自动跳转」时，切进主界面的那一刻淡出。
-                <br />
-                音量独立于主音量，只受本开关控制。
-              </p>
-              {/*
-                🔴 已知限制（用户 2026-12-12 要求写在界面上）。
-                原因：独占会话抢占整块声卡，WebView2 的 <audio> 随之被静音；
-                而独占引擎在启动阶段还没装载曲目，渲染端只能送静音。
-                这条只说明现象，不改代码 —— 避免用户当 bug 反复反馈。
-              */}
-              <p className="mt-1.5 text-[10px] leading-relaxed text-ink-3/85">
-                ⚠ 开启「独占输出」时，在软件内刷新（Ctrl+R）重新加载开场动画，
-                这段音乐会出现断续或中断 —— 独占会话会接管声卡，属已知限制，非故障。
-              </p>
               {/* 自定义音频导入：选文件 / 试听 / 恢复内置 */}
               <BootSoundImport />
             </div>
@@ -354,36 +338,11 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             />
           </div>
 
-          {/* ④ 界面说明 */}
-          <div className="rounded-inner border border-white/60 bg-white/40 p-3">
-            <p className="text-[11.5px] font-semibold text-ink-2">界面说明</p>
-            <ul className="mt-1.5 space-y-1 text-[11px] leading-relaxed text-ink-3">
-              <li>· 无边框自绘顶栏，拖拽顶栏可移动窗口，双击可最大化。</li>
-              <li>· 窗口尺寸会自动记忆，下次启动按上次大小居中打开。</li>
-              <li>· 暂停/切歌/拖动进度条均有平滑过渡，未做任何「动画轰炸」。</li>
-            </ul>
-          </div>
         </div>
       )}
 
       {tab === "lyrics" && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <p className="text-[11.5px] font-semibold text-ink-2">
-              字号
-              <span className="ml-1 font-medium text-ink-3">（默认 50px）</span>
-            </p>
-            <span className="text-[11px] font-semibold tabular-nums text-accent-deep">{fontSize}px</span>
-          </div>
-          <input
-            type="range"
-            min={16}
-            max={56}
-            value={fontSize}
-            onChange={(e) => settings.set("lyricFontSize", Number(e.target.value))}
-            className="slider"
-          />
-
           <div>
             <p className="mb-2 text-[11.5px] font-semibold text-ink-2">配色方案</p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -451,6 +410,24 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             />
           </div>
 
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <p className="text-[11.5px] font-semibold text-ink-2">
+                字号
+                <span className="ml-1 font-medium text-ink-3">（默认 50px）</span>
+              </p>
+              <span className="text-[11px] font-semibold tabular-nums text-accent-deep">{fontSize}px</span>
+            </div>
+            <input
+              type="range"
+              min={16}
+              max={56}
+              value={fontSize}
+              onChange={(e) => settings.set("lyricFontSize", Number(e.target.value))}
+              className="slider"
+            />
+          </div>
+
           {/*
             流体背景。
             🔴 这是 T1 试验版：去掉了 `lighter` 加法混合，改普通 alpha 叠加。
@@ -462,11 +439,6 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-[11.5px] font-semibold text-ink-2">歌词区流体背景</p>
-                <p className="mt-1 text-[10.5px] leading-relaxed text-ink-3">
-                  从封面取色，几个色团缓慢游动，随低频轻轻胀缩。
-                  <br />
-                  暂停时自动停画，不费电。
-                </p>
               </div>
               <Switch
                 checked={fluidOn}
@@ -501,8 +473,49 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             )}
           </div>
 
-          {/* 主要操作放在最上面：进来先看到"打开歌词窗口"，
-              调参和说明都排在它后面（用户反馈原来压在底部要滚才看得到）。 */}
+          {/* 长音涟漪：拖长音的那一个字会抬起来再落下。
+              判定依据是「这个字持续了多久」，阈值越高越不容易触发。 */}
+          <div className="rounded-inner border border-white/60 bg-white/40 p-3">
+            <div className="flex items-center justify-between">
+              <p className="text-[11.5px] font-semibold text-ink-2">长音涟漪灵敏度</p>
+              <span className="text-[11px] font-semibold tabular-nums text-accent-deep">
+                {heldMs} ms
+                {heldMs === HELD_THRESHOLD_DEFAULT && (
+                  <span className="ml-1 rounded-[4px] bg-[rgba(46,160,92,0.14)] px-1 py-0.5 text-[9px] font-bold text-[#0A6E55]">
+                    默认最优
+                  </span>
+                )}
+              </span>
+            </div>
+
+            <input
+              type="range"
+              min={HELD_THRESHOLD_MIN}
+              max={HELD_THRESHOLD_MAX}
+              step={50}
+              value={heldMs}
+              onChange={(e) =>
+                settings.set("lyricHeldThresholdMs", Number(e.target.value))
+              }
+              className="slider mt-2"
+            />
+            {/* 刻度：左右标出极端值的效果，让人知道自己在往哪调 */}
+            <div className="mt-1 flex justify-between text-[9.5px] text-ink-3">
+              <span>{HELD_THRESHOLD_MIN}ms · 很容易触发</span>
+              <span>{HELD_THRESHOLD_MAX}ms · 几乎不触发</span>
+            </div>
+
+            <button
+              className="mt-2 text-[10.5px] font-semibold text-accent-deep hover:underline"
+              onClick={() =>
+                settings.set("lyricHeldThresholdMs", HELD_THRESHOLD_DEFAULT)
+              }
+            >
+              恢复默认（{HELD_THRESHOLD_DEFAULT}ms）
+            </button>
+          </div>
+
+          {/* 打开桌面歌词窗口：移到长音涟漪下面 */}
           <Button
             variant="accent"
             size="sm"
@@ -522,87 +535,6 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             <Type size={13} /> 打开桌面歌词窗口
           </Button>
 
-          {/* 长音涟漪：拖长音的那一个字会抬起来再落下。
-              判定依据是「这个字持续了多久」，阈值越高越不容易触发。 */}
-          <div className="rounded-inner border border-white/60 bg-white/40 p-3">
-            <div className="flex items-center justify-between">
-              <p className="text-[11.5px] font-semibold text-ink-2">长音涟漪灵敏度</p>
-              <span className="text-[11px] font-semibold tabular-nums text-accent-deep">
-                {heldMs} ms
-                {heldMs === HELD_THRESHOLD_DEFAULT && (
-                  <span className="ml-1 rounded-[4px] bg-[rgba(46,160,92,0.14)] px-1 py-0.5 text-[9px] font-bold text-[#0A6E55]">
-                    默认最优
-                  </span>
-                )}
-              </span>
-            </div>
-
-            {/* 先讲清楚"这是什么"，再讲怎么调 —— 很多人第一次看到这一项
-                不知道涟漪指什么，也不知道为什么自己那儿没效果。 */}
-            <p className="mt-1.5 text-[10.5px] leading-relaxed text-ink-3">
-              唱到某个字时，如果这个字被<b className="text-ink-2">明显拖长</b>
-              （比如「啊——」），歌词里的这个字会轻轻抬起来再落下，像水面涟漪。
-              这是纯视觉点缀，不影响播放。
-            </p>
-
-            <input
-              type="range"
-              min={HELD_THRESHOLD_MIN}
-              max={HELD_THRESHOLD_MAX}
-              step={50}
-              value={heldMs}
-              onChange={(e) =>
-                settings.set("lyricHeldThresholdMs", Number(e.target.value))
-              }
-              className="slider mt-2"
-            />
-            {/* 刻度：左右标出极端值的效果，让人知道自己在往哪调 */}
-            <div className="mt-1 flex justify-between text-[9.5px] text-ink-3">
-              <span>{HELD_THRESHOLD_MIN}ms · 很容易触发</span>
-              <span>{HELD_THRESHOLD_MAX}ms · 几乎不触发</span>
-            </div>
-            <p className="mt-2 text-[10.5px] leading-relaxed text-ink-3">
-              {heldMs <= 450
-                ? "偏灵敏：普通唱词也可能抬起，视觉上会比较乱。"
-                : heldMs >= 1200
-                  ? "偏保守：只有极慢的长音才触发，多数歌看不到效果。"
-                  : "只有明显拖长的字会抬起来。数值越大越不容易触发。"}
-            </p>
-
-            {/* 没效果的最常见原因不是参数，而是歌词文件本身 */}
-            <div className="mt-2 rounded-[8px] bg-white/50 p-2">
-              <p className="flex items-start gap-1.5 text-[10px] leading-relaxed text-ink-3">
-                <Info size={11} className="mt-0.5 shrink-0 text-ink-2/70" />
-                <span>
-                  <b className="text-ink-2">看不到效果？</b>多半是歌词文件的问题：
-                  必须是<b className="text-ink-2">逐字（增强型）LRC</b>，
-                  每行要带 <code className="rounded bg-white/80 px-1">&lt;00:12.34&gt;</code>
-                  这种逐字时间戳。普通 LRC 只有整行时间、没有逐字信息，
-                  程序无从判断每个字唱了多久，涟漪就不会出现。
-                  另外只有当<b className="text-ink-2">歌词面板可见</b>时才看得到
-                  —— 桌面歌词窗口里不显示这个效果。
-                </span>
-              </p>
-              <p className="mt-1.5 flex items-start gap-1.5 text-[10px] leading-relaxed text-ink-3">
-                <Info size={11} className="mt-0.5 shrink-0 text-ink-2/70" />
-                <span>
-                  想看到效果，可以拿一份逐字歌词对比：右键歌曲 →
-                  <b className="text-ink-2">「关联歌词文件…」</b>
-                  选中带逐字时间戳的 .lrc 即可。
-                </span>
-              </p>
-            </div>
-
-            <button
-              className="mt-2 text-[10.5px] font-semibold text-accent-deep hover:underline"
-              onClick={() =>
-                settings.set("lyricHeldThresholdMs", HELD_THRESHOLD_DEFAULT)
-              }
-            >
-              恢复默认（{HELD_THRESHOLD_DEFAULT}ms）
-            </button>
-          </div>
-
         </div>
       )}
 
@@ -621,7 +553,7 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
                 Aurora Music{aboutVersion ? ` ${aboutVersion}` : ""}
               </p>
               <p className="mt-0.5 text-[10.5px] text-ink-2">
-                制作者：<b className="font-semibold">五年hhqwx001</b>
+                制作者：<b className="font-semibold">五年</b>
               </p>
               <p className="mt-0.5 text-[10.5px] text-ink-3">
                 Tauri 2 · Rust 后端 · React + Tailwind 前端 · Web Audio 播放链
@@ -674,9 +606,6 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
               </Button>
             </div>
             <p className="mt-1 break-all text-[10.5px] leading-relaxed text-ink-3">{dataDir}</p>
-            <p className="mt-1 text-[10.5px] text-ink-3">
-              音乐库 {songs} 首 · 数据以 JSON 原子写入，歌单与设置分开存储
-            </p>
           </div>
 
           <div className="rounded-inner border border-white/60 bg-white/40 p-3">
@@ -695,73 +624,104 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             </div>
           </div>
 
-          {/* 无声排查指引：播放页的"听不到声音？点这里"会直接跳到本页 */}
+          {/* 无声排查指引：播放页的"听不到声音？点这里"会直接跳到本页（并自动展开）。
+              默认折叠，点击标题展开/收起。 */}
           <div className="rounded-inner border border-white/60 bg-white/40 p-3">
-            <p className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-semibold text-ink-2">
-              <Volume2 size={13} /> 听不到声音？按顺序排查
-            </p>
-            <ol className="space-y-1.5 text-[10.5px] leading-relaxed text-ink-3">
-              <li className="flex gap-1.5">
-                <span className="shrink-0 font-semibold text-ink-2">1.</span>
-                <span>
-                  确认左上角是<b className="text-ink-2">「正在播放」</b>且进度条在走。
-                  若进度不动，说明音频没起来 —— 双击歌曲重新播放一次。
-                </span>
-              </li>
-              <li className="flex gap-1.5">
-                <span className="shrink-0 font-semibold text-ink-2">2.</span>
-                <span>
-                  点<b className="text-ink-2">「音频输出」</b>标签，确认输出设备不是
-                  「系统默认」而是<b className="text-ink-2">你正在用的音箱/耳机</b>。
-                  USB DAC、显示器音箱常见问题是选错了设备。
-                </span>
-              </li>
-              <li className="flex gap-1.5">
-                <span className="shrink-0 font-semibold text-ink-2">3.</span>
-                <span>
-                  若开了<b className="text-ink-2">独占模式</b>，先关掉试一次。
-                  某些声卡（尤其是 HDMI、USB 音频）独占协商成功但不出声，
-                  关掉会回退到共享模式，通常立刻有声。
-                </span>
-              </li>
-              <li className="flex gap-1.5">
-                <span className="shrink-0 font-semibold text-ink-2">4.</span>
-                <span>
-                  检查<b className="text-ink-2">音量</b>（播放栏右下角）和系统音量，
-                  以及是否误触了静音。
-                </span>
-              </li>
-              <li className="flex gap-1.5">
-                <span className="shrink-0 font-semibold text-ink-2">5.</span>
-                <span>
-                  仍无声：点上方<b className="text-ink-2">「打开目录」</b>，进入
-                  <code className="mx-0.5 rounded bg-white/70 px-1 text-[10px]">logs</code>
-                  文件夹，把 <code className="rounded bg-white/70 px-1 text-[10px]">aurora.log</code>
-                  发给开发者 —— 里面记录了设备协商、解码和输出回调的完整过程。
-                </span>
-              </li>
-            </ol>
-            <p className="mt-2 border-t border-white/60 pt-1.5 text-[10px] leading-relaxed text-ink-3">
-              提示：日志里搜 <code className="rounded bg-white/70 px-1">独占引擎启动</code>
-              、<code className="mx-0.5 rounded bg-white/70 px-1">输出回调</code>
-              、<code className="rounded bg-white/70 px-1">解码装载</code>
-              三行，通常能直接定位问题在哪一环。
-            </p>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between text-left"
+              onClick={() => setSilentHelpOpen((v) => !v)}
+              aria-expanded={silentHelpOpen}
+            >
+              <span className="flex items-center gap-1.5 text-[11.5px] font-semibold text-ink-2">
+                <Volume2 size={13} /> 听不到声音？按顺序排查
+              </span>
+              <ChevronDown
+                size={14}
+                strokeWidth={2.4}
+                className={cn(
+                  "shrink-0 text-ink-3 transition-transform duration-200",
+                  silentHelpOpen && "rotate-180"
+                )}
+              />
+            </button>
+            <AnimatePresence initial={false}>
+              {silentHelpOpen && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <ol className="space-y-1.5 pt-1.5 text-[10.5px] leading-relaxed text-ink-3">
+                    <li className="flex gap-1.5">
+                      <span className="shrink-0 font-semibold text-ink-2">1.</span>
+                      <span>
+                        确认左上角是<b className="text-ink-2">「正在播放」</b>且进度条在走。
+                        若进度不动，说明音频没起来 —— 双击歌曲重新播放一次。
+                      </span>
+                    </li>
+                    <li className="flex gap-1.5">
+                      <span className="shrink-0 font-semibold text-ink-2">2.</span>
+                      <span>
+                        点<b className="text-ink-2">「音频输出」</b>标签，确认输出设备不是
+                        「系统默认」而是<b className="text-ink-2">你正在用的音箱/耳机</b>。
+                        USB DAC、显示器音箱常见问题是选错了设备。
+                      </span>
+                    </li>
+                    <li className="flex gap-1.5">
+                      <span className="shrink-0 font-semibold text-ink-2">3.</span>
+                      <span>
+                        若开了<b className="text-ink-2">独占模式</b>，先关掉试一次。
+                        某些声卡（尤其是 HDMI、USB 音频）独占协商成功但不出声，
+                        关掉会回退到共享模式，通常立刻有声。
+                      </span>
+                    </li>
+                    <li className="flex gap-1.5">
+                      <span className="shrink-0 font-semibold text-ink-2">4.</span>
+                      <span>
+                        检查<b className="text-ink-2">音量</b>（播放栏右下角）和系统音量，
+                        以及是否误触了静音。
+                      </span>
+                    </li>
+                    <li className="flex gap-1.5">
+                      <span className="shrink-0 font-semibold text-ink-2">5.</span>
+                      <span>
+                        仍无声：点上方<b className="text-ink-2">「打开目录」</b>，进入
+                        <code className="mx-0.5 rounded bg-white/70 px-1 text-[10px]">logs</code>
+                        文件夹，把 <code className="rounded bg-white/70 px-1 text-[10px]">aurora.log</code>
+                        发给开发者 —— 里面记录了设备协商、解码和输出回调的完整过程。
+                      </span>
+                    </li>
+                  </ol>
+                  <p className="mt-2 border-t border-white/60 pt-1.5 text-[10px] leading-relaxed text-ink-3">
+                    提示：日志里搜 <code className="rounded bg-white/70 px-1">独占引擎启动</code>
+                    、<code className="mx-0.5 rounded bg-white/70 px-1">输出回调</code>
+                    、<code className="rounded bg-white/70 px-1">解码装载</code>
+                    三行，通常能直接定位问题在哪一环。
+                  </p>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
-          {/* 免责声明 + 落款：软件性质说明，放在页面最末尾 */}
-          <div className="rounded-inner border border-white/60 bg-white/40 p-3">
-            <p className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-semibold text-ink-2">
-              <ShieldAlert size={13} /> 使用声明
-            </p>
-            <div className="space-y-1 text-[10.5px] leading-relaxed text-ink-3">
-              <p>本软件为个人制作，仅供学习交流使用。</p>
-              <p>请勿传播或用于商业用途。</p>
-              <p>使用所产生的一切后果由使用者自行承担。</p>
-            </div>
-            <p className="mt-2 border-t border-white/60 pt-1.5 text-right text-[10.5px] font-semibold text-ink-2">
-              —— 五年hhqwx001
-            </p>
+          {/* 联系开发者：贴底常驻，点击后原地显示微信号（不跳转、不引用其他功能）。
+              Dialog 正文自带 pb-5，在 h-full 弹性列里 mt-auto 会把内容推到底部；
+              负 bottom margin 抵消内容的 pb 部分，让按钮真正贴住弹窗底部。 */}
+          <div className="mt-auto -mb-4 flex justify-center pt-3">
+            <button
+              type="button"
+              onClick={() => setShowWechat(true)}
+              className={cn(
+                "rounded-full px-3 py-1 text-[11px] font-medium transition-colors",
+                showWechat
+                  ? "cursor-default text-ink-2"
+                  : "text-ink-3 hover:bg-white/50 hover:text-ink-2"
+              )}
+            >
+              {showWechat ? "微信号：hhqwx001" : "联系开发者"}
+            </button>
           </div>
         </div>
       )}

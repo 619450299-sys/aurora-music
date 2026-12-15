@@ -279,9 +279,6 @@ export function SearchPanel({ preferred, onDownload }: Props) {
             >
               <Music4 size={22} className="text-ink-3/45" strokeWidth={1.6} />
               <p className="text-[12px] font-medium text-ink-2">输入歌名或歌手开始搜索</p>
-              <p className="text-[10.5px] leading-relaxed text-ink-3">
-                三个音源会并发查询，结果合并去重后按可用音质排序
-              </p>
               <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5">
                 {["晴天", "周杰伦", "陈奕迅 十年"].map((k) => (
                   <button

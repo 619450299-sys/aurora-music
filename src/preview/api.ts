@@ -24,6 +24,9 @@ import { LIBRARY_ID } from "@/lib/types";
 
 const now = Math.floor(Date.now() / 1000);
 
+/** 预览模式的成就数据（内存，不落盘） */
+let previewAchievements: Record<string, unknown> = {};
+
 const songs: Song[] = [
   { id: "s1", filepath: "C:/Music/冈仁波齐.mp3", title: "冈仁波齐", artist: "五年", album: "雪线以上", duration: 258000, lrcPath: "C:/Music/冈仁波齐.lrc", addedAt: now },
   { id: "s2", filepath: "C:/Music/小城平南.mp3", title: "小城平南", artist: "五年", album: "", duration: 236000, lrcPath: "", addedAt: now },
@@ -370,6 +373,14 @@ export const api = {
   snifferRulesSet: async () => true,
   snifferRulesReset: async () => true,
   snifferRulesTest: async (platform: string) => `[预览] ${platform} 不支持实际探测`,
+  // 听歌成就：预览里用内存对象（不落盘）
+  achievementsGet: async () => previewAchievements,
+  achievementsSet: async (data: Record<string, unknown>) => {
+    previewAchievements = data;
+  },
+  achievementsReset: async () => {
+    previewAchievements = {};
+  },
   // 版本检查：预览返回「已是最新」，不弹提示（避免预览界面出现假更新）
   updateCheck: async () => ({ check: "up-to-date" as const, current: "2.0.0" }),
   appVersion: async () => "2.0.0",

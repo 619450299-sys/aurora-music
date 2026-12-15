@@ -430,27 +430,30 @@ body {
   }
 }
 
-/* 歌单胶囊横向条：极细滚动条，平时几乎看不见，hover 才明显 —— 
-   既要"看得出还能滚"，又不能占掉本就很窄的面板高度 */
+/* 歌单胶囊横向条：**原生滚动条隐藏**，改用 QueuePanel 里的自绘 thumb。
+   原生 4px 条抓不住、丢了 grab 会触发 track 翻页（不跟手问题）。 */
 .chip-strip {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-.chip-strip:hover {
-  scrollbar-color: rgba(122, 128, 182, 0.4) transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 .chip-strip::-webkit-scrollbar {
-  height: 4px;
+  display: none;
 }
-.chip-strip::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 999px;
+/* 自绘水平 thumb：颜色跟随主题 --accent（8 个主题一起变），拖动时加深。
+   平时透明隐藏（不破坏胶囊行美感），鼠标移到轨道区 / 拖动中才显现。 */
+.chip-strip-thumb {
+  background: color-mix(in srgb, var(--accent) 42%, transparent);
+  opacity: 0;
+  transition: opacity 180ms ease, background-color 150ms;
 }
-.chip-strip:hover::-webkit-scrollbar-thumb {
-  background: rgba(122, 128, 182, 0.4);
+.chip-strip-thumb[data-visible="true"] {
+  opacity: 1;
 }
-.chip-strip::-webkit-scrollbar-track {
-  background: transparent;
+.chip-strip-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 58%, transparent);
+}
+.chip-strip-thumb[data-dragging="true"] {
+  background: color-mix(in srgb, var(--accent) 72%, transparent);
 }
 
 /* 定高滚动区（例如设置里的输出设备列表）。

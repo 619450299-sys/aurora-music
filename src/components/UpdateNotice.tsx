@@ -65,10 +65,7 @@ export function UpdateNotice({
       )}
 
       {/* 底部：只给「打开浏览器」一条路，不做应用内下载 */}
-      <div className="flex items-center gap-2 border-t border-white/50 px-4 py-3">
-        <p className="min-w-0 flex-1 text-[9.5px] leading-relaxed text-ink-3">
-          在浏览器中打开下载页，装不装由你决定。
-        </p>
+      <div className="flex items-center justify-end gap-2 border-t border-white/50 px-4 py-3">
         <Button
           size="sm"
           variant="ghost"

@@ -126,7 +126,10 @@ export function TitleBar() {
         data-tauri-drag-region
         className="pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center gap-2"
       >
-        <span className="pill h-7 gap-1.5 px-3">
+        {/* 同底色胶囊 + 极轻阴影：不抢标题栏，但仍有"胶囊感" */}
+        <span
+          className="flex h-7 items-center gap-1.5 rounded-full bg-white/55 px-3 text-[11.5px] font-medium text-ink-2 shadow-[0_1px_2px_rgba(30,32,80,0.08),0_4px_10px_-6px_rgba(30,32,80,0.18)] backdrop-blur-sm"
+        >
           <span className={`h-1.5 w-1.5 rounded-full ${playing ? "bg-[#11A67F]" : "bg-[var(--ink-3)]"}`} />
           {songCount} 首歌曲 · {playlistCount} 个歌单
         </span>

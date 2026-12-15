@@ -1,4 +1,5 @@
 import {
+  CheckCheck,
   Disc3,
   Download,
   FileWarning,
@@ -61,6 +62,8 @@ export function HealthDialog({ open, onClose, onEnrich, anchor }: Props) {
     try {
       const res = await api.healthScan();
       setOverview(res);
+      // 同步红点状态：问题数 > 已忽略数量才亮（体检里看到的与红点口径一致）
+      useApp.getState().syncHealthIssues(res.dims.reduce((n, d) => n + d.count, 0));
       // 默认打开第一个已有明细的维度（重复曲目后端会直接带回明细），
       // 否则打开第一个有问题的维度并现算
       const withItems = res.dims.find((d) => d.items.length > 0);
@@ -234,7 +237,6 @@ export function HealthDialog({ open, onClose, onEnrich, anchor }: Props) {
         onClose();
       }}
       title="曲库体检"
-      description="只读扫描，不会改动任何文件。点开某一类可以看到具体是哪几首。"
       width={980}
       height="min(700px, calc(100dvh - 3rem))"
       bodyClassName="flex flex-col"
@@ -262,6 +264,19 @@ export function HealthDialog({ open, onClose, onEnrich, anchor }: Props) {
           >
             {loadingOverview ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
             重新检查
+          </Button>
+          {/* 忽略本次提醒：不计入红点（持久化已读数量，新增问题仍会重新亮起） */}
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={editing || !overview}
+            onClick={() => {
+              useApp.getState().dismissHealth();
+              toast.info("已忽略本次提醒，新增问题时会再次提示");
+            }}
+            title="本次提示不再亮红点；之后新增的问题仍会提醒"
+          >
+            <CheckCheck size={12} /> 忽略本次提醒
           </Button>
           {canEnrich && (
             <Button variant="accent" size="sm" disabled={editing} onClick={doEnrich}>
@@ -337,11 +352,6 @@ export function HealthDialog({ open, onClose, onEnrich, anchor }: Props) {
               </span>
             </button>
           ))}
-          {overview && (
-            <p className="mt-2 px-2 text-[10px] leading-relaxed text-ink-3">
-              「标签残缺」「低码率」「无歌词封面」需要逐个读文件，点开才算，避免大曲库卡住。
-            </p>
-          )}
         </div>
 
         {/* 右：明细 / 改名面板 */}

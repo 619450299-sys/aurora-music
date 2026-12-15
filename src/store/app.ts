@@ -38,6 +38,13 @@ interface AppState {
   healthIssues: number;
   /** 启动后静默扫一次体检（不弹窗、不阻塞、失败静默） */
   refreshHealthPing(): Promise<void>;
+  /**
+   * 「忽略本次提醒」：把当前问题总数记成已读（持久化到 settings.healthDismissedCount）。
+   * 红点消失；之后新增问题（总数 > 已读值）会重新亮起。
+   */
+  dismissHealth(): void;
+  /** 把外部确认过的问题总数同步进红点状态（体检弹窗重新检查后调用） */
+  syncHealthIssues(total: number): void;
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -119,13 +126,27 @@ export const useApp = create<AppState>((set, get) => ({
       // 但 `naming` 这类用户可能故意保留的，先一并计入 —— 红点只是入口提示，
       // 点进去能看到具体是什么。
       const total = res.dims.reduce((n, d) => n + d.count, 0);
-      set({ healthIssues: total });
+      get().syncHealthIssues(total);
       if (total > 0) {
         console.log(`[health] 启动体检发现 ${total} 个待处理项`);
       }
     } catch (e) {
       console.warn("[health] 启动体检失败（已忽略）", e);
     }
+  },
+
+  /** 红点口径：问题总数 > 已「忽略本次提醒」的数量 才亮（新问题会重新亮起） */
+  syncHealthIssues(total: number) {
+    const dismissed = Number(useSettings.getState().get<number>("healthDismissedCount", 0)) || 0;
+    const visible = total > dismissed ? total : 0;
+    if (get().healthIssues !== visible) set({ healthIssues: visible });
+  },
+
+  dismissHealth() {
+    // 以当前红点对应的问题总数为已读值（持久化，重启仍保持熄灭）
+    const cur = get().healthIssues;
+    useSettings.getState().set("healthDismissedCount", cur);
+    set({ healthIssues: 0 });
   },
 
   songsOf(dirId) {

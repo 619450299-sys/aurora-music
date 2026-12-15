@@ -1718,6 +1718,45 @@ pub async fn health_detail(app: AppHandle, dim: String) -> crate::library_health
 ///
 /// 只做写入，不做"选路径"——路径由前端 `save()` 对话框拿到。
 /// 父目录不存在时直接报错，不偷偷创建（用户选的路径写错了应该看到提示）。
+// ---------------------------------------------------------------- 听歌成就
+
+/// 成就数据文件路径（独立于 settings.json / library.json —— 不污染设置选项）。
+fn achievements_path(state: &State<'_, AppState>) -> std::path::PathBuf {
+    state.dir.join("achievements.json")
+}
+
+/// 读成就数据。文件不存在 / JSON 损坏都返回 `{}`（调用方按"全新用户"处理）。
+#[tauri::command]
+pub fn achievements_get(state: State<'_, AppState>) -> serde_json::Value {
+    let path = achievements_path(&state);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str::<serde_json::Value>(&text).unwrap_or(serde_json::json!({})),
+        Err(_) => serde_json::json!({}),
+    }
+}
+
+/// 写成就数据（整对象覆盖，原子写盘）。
+#[tauri::command]
+pub fn achievements_set(
+    state: State<'_, AppState>,
+    data: serde_json::Value,
+) -> Result<(), String> {
+    let path = achievements_path(&state);
+    let text = serde_json::to_string_pretty(&data).map_err(|e| format!("序列化失败：{e}"))?;
+    crate::state::write_atomic(&path, text.as_bytes());
+    Ok(())
+}
+
+/// 清空成就数据（删除文件，下次读取回到全新状态）。
+#[tauri::command]
+pub fn achievements_reset(state: State<'_, AppState>) -> Result<(), String> {
+    let path = achievements_path(&state);
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("删除失败：{e}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn write_text_file(path: String, content: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);

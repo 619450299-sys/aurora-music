@@ -249,6 +249,13 @@ export const api = {
   snifferRulesTest: (platform: string, probe: string) =>
     invoke<string>("sniffer_rules_test", { platform, probe }),
 
+  // ---- 听歌成就（独立 achievements.json，不污染设置）----
+  achievementsGet: () =>
+    invoke<Record<string, unknown>>("achievements_get"),
+  achievementsSet: (data: Record<string, unknown>) =>
+    invoke<void>("achievements_set", { data }),
+  achievementsReset: () => invoke<void>("achievements_reset"),
+
   // ---- 版本检查（L2：只检查 + 提示，不自动安装）----
   /** 手动检查更新（启动时后端也会自动查一次并主动推事件） */
   updateCheck: () => invoke<UpdateCheck>("update_check"),

@@ -64,7 +64,6 @@ export function NowPlaying({ onOpenDownload, onOpenSettings }: Props) {
 
   const ModeIcon = MODE_ICON[mode];
   const effectName = EFFECT_MAP[effect]?.name ?? "标准";
-  const songCount = useApp((s) => s.songs.length);
   const nextSong = index >= 0 && index + 1 < queue.length ? queue[index + 1] : null;
 
   const [showDeviceHint, setShowDeviceHint] = useState(false);
@@ -235,7 +234,6 @@ export function NowPlaying({ onOpenDownload, onOpenSettings }: Props) {
                 详细原因与设备格式仍在设置 → 音频输出里 */}
             <BitPerfectPill />
             <span className="ml-auto hidden items-center gap-2 xl:flex">
-              <span className="text-[11.5px] font-medium text-ink-3">音乐库 · {songCount} 首</span>
               <Button size="xs" variant="soft" onClick={(e) => onOpenDownload(e.currentTarget)}>
                 网络导入
               </Button>

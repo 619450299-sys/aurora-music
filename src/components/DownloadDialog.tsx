@@ -417,6 +417,16 @@ export function DownloadDialog({ open, onClose, anchor }: Props) {
                 <CloudDownload size={26} className="text-ink-3/50" strokeWidth={1.5} />
                 <p className="text-[12.5px] font-medium text-ink-2">下载队列是空的</p>
                 <p className="text-[11px] text-ink-3">切到「导入」粘贴链接，解析后加入队列</p>
+                {settings && (
+                  <p className="mt-2 flex max-w-[420px] items-start gap-1 text-[10px] leading-snug text-ink-3">
+                    <ArrowDownToLine size={10} className="mt-[2px] shrink-0" />
+                    <span>
+                      无损不可用时会按「
+                      {settings.fallbackChain.map((q) => QUALITY_LABEL[q]).join(" → ")}
+                      」依次尝试，最终实际音质会标在任务上。
+                    </span>
+                  </p>
+                )}
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">
@@ -759,11 +769,6 @@ function DownloadOptions({
 
       {/* 保存位置：整行，路径可能很长所以不塞进两列网格 */}
       <SaveDirRow settings={settings} patch={patch} />
-      <p className="mt-2 flex items-center gap-1 text-[10px] leading-snug text-ink-3">
-        <ArrowDownToLine size={10} className="shrink-0" />
-        无损不可用时会按「{settings.fallbackChain.map((q) => QUALITY_LABEL[q]).join(" → ")}」依次尝试，
-        最终实际音质会标在任务上。
-      </p>
     </div>
   );
 }

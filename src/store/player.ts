@@ -5,6 +5,8 @@ import { native } from "@/lib/native";
 import type { LyricLine, Song } from "@/lib/types";
 import { useSettings } from "./settings";
 import { toast } from "./toast";
+// 听歌成就（纯娱乐统计；独立模块，失败不影响播放）
+import { notePause, noteSongStart, noteTick } from "./achievements";
 
 export type PlayMode = "sequence" | "repeat_all" | "repeat_one" | "shuffle";
 
@@ -196,6 +198,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       playing: true,
     });
     engine.setKnownDuration(song.duration || 0);
+    noteSongStart(song.id);
 
     try {
       const settings = useSettings.getState().values;
@@ -272,6 +275,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       return;
     }
     if (playing) {
+      notePause();
       void native.pause();
       set({ playing: false });
       return;
@@ -289,6 +293,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   stop() {
     // 曲目被移除 / 显式停止：在播快照与 id 一起清掉，否则 current() 会继续返回它
+    notePause();
     set({ playingId: "", playingSong: null });
     void native.pause();
     set({
@@ -530,6 +535,14 @@ native.onTick((pos, dur, playing, ended) => {
   const state = usePlayer.getState();
   const now = performance.now();
 
+  // ---- 听歌成就：真实播放时长累计（A 方案）----
+  // 只认真实播放：引擎在播、且不在切歌/拖进度条的屏蔽窗口里；
+  // 暂停/切歌/拖动期间调 notePause 重置采样时钟，不把停顿算进时长。
+  const achievePlaying =
+    playing && !ended && !(now < suppressTailUntil && dur > 0 && pos >= dur - 80);
+  if (achievePlaying) noteTick(true, state.playingId || state.current()?.id || "");
+  else notePause();
+
   // 播放状态以引擎为准，节流 200ms 避免每帧 setState。
   // **但播完那一刻例外**：引擎到 EOF 会瞬时置 playing=false，
   // 若照抄就会把"单曲循环刚要重新起播"的状态覆盖回暂停，
@@ -607,11 +620,14 @@ function handleEnded() {
     window.setTimeout(() => {
       endedPending = false;
     }, 400);
+    // 单曲循环重播 = 这首歌又放了一遍 → 单曲次数 +1
+    noteSongStart(usePlayer.getState().playingId);
     void native.seek(0);
     void native.play();
     return;
   }
   if (queue.length <= index + 1 && mode !== "repeat_all" && mode !== "shuffle") {
+    notePause();
     usePlayer.setState({ playing: false, position: 0 });
     return;
   }

@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Check, Loader2, RotateCcw, Wand2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Loader2, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useApp } from "@/store/app";
@@ -245,10 +245,6 @@ export function RenamePanel({
             <RotateCcw size={10} /> 重置 {editCount} 处手改
           </button>
         )}
-        <span className="ml-auto flex items-center gap-1 text-[10.5px] text-ink-3">
-          <Wand2 size={11} />
-          名字可直接改
-        </span>
       </div>
 
       {/* 表头 */}

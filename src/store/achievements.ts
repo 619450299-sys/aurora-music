@@ -1,0 +1,216 @@
+/**
+ * 成就状态 store（zustand）：加载 / 实时累计 / 解锁 / 落盘 / 重置。
+ *
+ * 与播放功能的边界：
+ * - player.ts 的 tick 只调用 `noteTick(...)` / `noteSongStart(...)` / `notePause()` 三个入口；
+ * - 本模块不改播放/队列/歌词任何状态；
+ * - 全部逻辑 try/catch 兜底，异常只写 console，绝不影响播放；
+ * - 数据独立落盘 achievements.json（Rust 命令），不碰 settings.json；
+ * - 为了不在每个 tick 触发整棵 UI 重渲染：累计对象原地修改，每 2 秒才发一次
+ *   shallow 通知 `setTick`，面板按需读取快照。
+ */
+import { create } from "zustand";
+import { api } from "@/lib/api";
+import { celebrateUnlock } from "@/store/achievementCelebration";
+import {
+  EMPTY_DATA,
+  applyPlaySample,
+  evaluateUnlocks,
+  markSeen as markSeenInPlace,
+  normalizeData,
+  pruneCounters,
+  recordPlayStart,
+  type AchievementData,
+  type UnlockEvent,
+} from "@/lib/achievements";
+
+function freshData(): AchievementData {
+  return { ...EMPTY_DATA, counters: { dayMs: {}, daySongs: {}, songPlays: {}, songMs: {} } };
+}
+
+interface AchievementsState {
+  loaded: boolean;
+  /** 数据对象（原地更新；不要直接依赖它做渲染，订阅 tick 代替） */
+  data: AchievementData;
+  /** 节流通知计数：每 2 秒 / 每次解锁 +1，面板按它刷新 */
+  tick: number;
+  /** 最近一次解锁事件 */
+  lastUnlock: { event: UnlockEvent; at: number } | null;
+  hydrate(): Promise<void>;
+  reset(): Promise<void>;
+  /** 点开详情卡 → 标记该成就已读（红点消失），并立即落盘 */
+  markSeen(id: string): void;
+}
+
+export const useAchievements = create<AchievementsState>((set, get) => ({
+  loaded: false,
+  data: freshData(),
+  tick: 0,
+  lastUnlock: null,
+
+  async hydrate() {
+    try {
+      const raw = await api.achievementsGet();
+      const data = normalizeData(raw);
+      pruneCounters(data);
+      set({ data, loaded: true, tick: get().tick + 1 });
+    } catch (e) {
+      console.warn("[achievements] 加载失败（按全新用户处理）", e);
+      set({ loaded: true, tick: get().tick + 1 });
+    }
+  },
+
+  async reset() {
+    try {
+      await api.achievementsReset();
+    } catch (e) {
+      console.warn("[achievements] 重置失败", e);
+    }
+    set({ data: freshData(), lastUnlock: null, tick: get().tick + 1 });
+  },
+
+  markSeen(id: string) {
+    try {
+      const st = get();
+      const changed = markSeenInPlace(st.data, id);
+      if (!changed) return;
+      set({ tick: st.tick + 1 });
+      scheduleSave(true); // 立即写盘：重启后红点状态要保持
+    } catch (e) {
+      console.warn("[achievements] markSeen 异常", e);
+    }
+  },
+}));
+
+// ---------------------------------------------------------------- 实时采集（外部入口）
+
+let lastTickAt = 0;
+let saveTimer = 0;
+let uiTimer = 0;
+
+function getData(): AchievementData {
+  return useAchievements.getState().data;
+}
+
+/** 写盘节流：最多每 20 秒落一次盘（解锁时立即写） */
+function scheduleSave(immediate = false) {
+  if (immediate) {
+    window.clearTimeout(saveTimer);
+    saveTimer = 0;
+    flush();
+    return;
+  }
+  if (saveTimer) return;
+  saveTimer = window.setTimeout(() => {
+    saveTimer = 0;
+    flush();
+  }, 20_000);
+}
+
+function flush() {
+  try {
+    void api
+      .achievementsSet(getData() as unknown as Record<string, unknown>)
+      .catch((e) => console.warn("[achievements] 保存失败", e));
+  } catch (e) {
+    console.warn("[achievements] 保存异常", e);
+  }
+}
+
+/** 延迟 2 秒通知 UI 刷新一次（合并高频 tick 更新） */
+function scheduleUiNotify() {
+  if (uiTimer) return;
+  uiTimer = window.setTimeout(() => {
+    uiTimer = 0;
+    const st = useAchievements.getState();
+    useAchievements.setState({ tick: st.tick + 1 });
+  }, 2000);
+}
+
+/**
+ * 解锁提示：统一用自绘奖杯庆祝动画（屏幕中央），
+ * 材质（银/金/铂金）与星标 1~5 颗由 honor 决定，撒花面积按星标数分级；队列串行播放。
+ */
+function announce(events: UnlockEvent[]) {
+  for (const ev of events) {
+    celebrateUnlock({
+      id: ev.id,
+      name: ev.name,
+      tier: ev.honor.tier,
+      stars: ev.honor.stars,
+      kind: ev.kind,
+    });
+  }
+}
+
+/** 一首歌开始播放（playIndex / 单曲循环重播 / 自动切歌时由 player.ts 调用）→ 单曲次数 +1 */
+export function noteSongStart(songId: string) {
+  try {
+    if (!songId) return;
+    const st = useAchievements.getState();
+    if (!st.loaded) return;
+    recordPlayStart(st.data, songId);
+    const events = evaluateUnlocks(st.data, Date.now());
+    if (events.length) {
+      announce(events);
+      useAchievements.setState({
+        tick: st.tick + 1,
+        lastUnlock: { event: events[events.length - 1], at: Date.now() },
+      });
+      scheduleSave(true);
+    } else {
+      scheduleUiNotify();
+      scheduleSave();
+    }
+  } catch (e) {
+    console.warn("[achievements] noteSongStart 异常", e);
+  }
+}
+
+/**
+ * 引擎 tick：每 100ms 一次。只在真实播放时累计（A 方案）。
+ * 注意：`playing` 由调用方传入（已考虑切歌/拖动屏蔽窗口）。
+ */
+export function noteTick(playing: boolean, songId: string) {
+  try {
+    const now = performance.now();
+    const deltaMs = lastTickAt ? now - lastTickAt : 0;
+    lastTickAt = now;
+    if (!playing || deltaMs <= 0) return;
+
+    const st = useAchievements.getState();
+    if (!st.loaded) return;
+    applyPlaySample(st.data, { deltaMs, songId, playing: true, now: Date.now() });
+    const events = evaluateUnlocks(st.data, Date.now());
+    if (events.length) {
+      announce(events);
+      useAchievements.setState({
+        tick: st.tick + 1,
+        lastUnlock: { event: events[events.length - 1], at: Date.now() },
+      });
+      scheduleSave(true);
+    } else {
+      scheduleUiNotify();
+      scheduleSave();
+    }
+  } catch (e) {
+    console.warn("[achievements] noteTick 异常", e);
+  }
+}
+
+/** 切歌/暂停/停止时调用：重置采样时钟，避免把停顿间隔算成播放时长 */
+export function notePause() {
+  lastTickAt = performance.now();
+}
+
+/** 退出前尽力落盘（player.ts 的 exit flush 可调用；失败也只记日志） */
+export function flushAchievementsNow() {
+  window.clearTimeout(saveTimer);
+  saveTimer = 0;
+  flush();
+}
+
+/** 面板读快照（供 UI 使用；返回浅拷贝，避免直接改到内部对象） */
+export function snapshotData(): AchievementData {
+  return JSON.parse(JSON.stringify(getData())) as AchievementData;
+}

@@ -7,6 +7,8 @@ import { DownloadDialog } from "@/components/DownloadDialog";
 import { EnrichDialog } from "@/components/EnrichDialog";
 import { HealthDialog } from "@/components/HealthDialog";
 import { EffectsPanel } from "@/components/EffectsPanel";
+import { AchievementsPanel } from "@/components/AchievementsPanel";
+import { AchievementCelebration } from "@/components/AchievementCelebration";
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { NowPlaying } from "@/components/NowPlaying";
 import { QueuePanel } from "@/components/QueuePanel";
@@ -21,6 +23,7 @@ import { playBootSound, resolveBootSoundSrc, BUILTIN_BOOT_SRC } from "@/lib/boot
 import { native } from "@/lib/native";
 import { useApp } from "@/store/app";
 import { usePlayer } from "@/store/player";
+import { flushAchievementsNow, useAchievements } from "@/store/achievements";
 import { useSettings } from "@/store/settings";
 import { toast } from "@/store/toast";
 import { lockedAudioHint, lockedAudioPlatform } from "@/lib/utils";
@@ -40,6 +43,14 @@ export default function App() {
   const openEffects = (anchor?: HTMLElement) =>
     setEffects((s) => (s.open ? { ...s, open: false } : { open: true, anchor: anchor ?? null }));
   const closeEffects = () => setEffects((s) => ({ ...s, open: false }));
+  // 听歌成就：居中大弹窗（锚点按钮决定展开/收起的原点方向，与体检/设置同套）
+  const [achievementsOpen, setAchievementsOpen] = useState(false);
+  const achievementsAnchor = useRef<HTMLElement | null>(null);
+  const openAchievements = (anchor?: HTMLElement) => {
+    if (anchor) achievementsAnchor.current = anchor;
+    setAchievementsOpen(true);
+  };
+  const closeAchievements = () => setAchievementsOpen(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   // 抓取器：要补的歌曲 id（空数组 = 整库）
   const [enrich, setEnrich] = useState<{ open: boolean; ids: string[] }>({
@@ -107,6 +118,8 @@ export default function App() {
       console.warn("[boot] 刷新后清空主音频失败（不影响启动流程）", e);
     });
 
+    // 听歌成就：独立加载（失败也只是按全新用户处理，不影响启动）
+    void useAchievements.getState().hydrate();
     void init();
     // 把"独占开关"的持久化状态同步给后端，并**持续订阅**后续变化。
     //
@@ -451,6 +464,12 @@ export default function App() {
         } catch {
           /* 写盘失败也得能退出 */
         }
+        // 听歌成就：退出前尽力把内存里的最新累计写盘
+        try {
+          flushAchievementsNow();
+        } catch {
+          /* 失败不影响退出 */
+        }
         try {
           await api.quit();
         } catch {
@@ -482,6 +501,11 @@ export default function App() {
     // 隐藏到托盘前：把防抖中的设置写盘（隐藏不退出，但下次崩了就没机会补写）
     void listen("app-hide-to-tray", () => {
       void useSettings.getState().flush().catch(() => undefined);
+      try {
+        flushAchievementsNow();
+      } catch {
+        /* ignore */
+      }
     }).then((fn) => {
       unlistenHide = fn;
     });
@@ -657,6 +681,7 @@ export default function App() {
       <div className="flex min-h-0 flex-1 gap-2.5 px-3 pb-3">
         <Sidebar
           onOpenEffects={openEffects}
+          onOpenAchievements={openAchievements}
           onOpenDownload={openDownload}
           onOpenSettings={(a) => openSettings(undefined, a)}
           onOpenHealth={(a) => {
@@ -695,6 +720,12 @@ export default function App() {
       </div>
 
       <EffectsPanel open={effects.open} anchor={effects.anchor} onClose={closeEffects} />
+      <AchievementsPanel
+        open={achievementsOpen}
+        anchor={achievementsAnchor.current}
+        onClose={closeAchievements}
+      />
+      <AchievementCelebration />
       <DownloadDialog
         anchor={downloadAnchor.current}
         open={downloadOpen}

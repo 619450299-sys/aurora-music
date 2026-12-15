@@ -27,7 +27,6 @@ export function VisualizerCard({
   const effect = usePlayer((s) => s.effect);
   const gains = usePlayer((s) => s.gains);
   const effectName = EFFECT_MAP[effect]?.name ?? "标准";
-  const stages = engine.activeStages(effect);
   const playingRef = useRef(playing);
   playingRef.current = playing;
 
@@ -184,11 +183,8 @@ export function VisualizerCard({
 
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--line)] pt-2">
         <div className="min-w-0">
-          <p className="truncate text-[10.5px] font-semibold text-ink-2">
+          <p className="truncate text-[12.5px] font-semibold text-ink-2">
             音效 · {effectName}
-          </p>
-          <p className="truncate text-[9.5px] font-medium text-ink-3">
-            {stages.length ? stages.slice(0, 2).join(" · ") : "直通，无额外处理"}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">

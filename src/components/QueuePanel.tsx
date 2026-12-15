@@ -138,6 +138,11 @@ export function QueuePanel({
   const [dragOver, setDragOver] = useState<{ id: string; pos: "before" | "after" } | null>(null);
   const canDrag = !query.trim() && !sort.key;
 
+  // 列表滚动容器：拖拽自动滚动每帧改它的 scrollTop（见下方 autoScroll）。
+  const listRef = useRef<HTMLDivElement>(null);
+  /** 拖拽时最新的指针 Y —— rAF 循环读它，不依赖会过期的闭包 */
+  const pointerYRef = useRef(0);
+
   /** 正在拖的行元素列表（用于 pointermove 时判断位置）。
       每次 move 都重新查，避免拖拽中途列表被过滤/重排后引用过期。 */
   const rowEls = (): HTMLElement[] =>
@@ -154,21 +159,109 @@ export function QueuePanel({
     return null;
   };
 
+  /** 拖拽落点计算：把指针 Y 夹在列表可视范围内（拖出列表上下缘也保留落点），
+      返回行命中结果。超过列表底时应贴最后一行、超过顶时贴第一行。 */
+  const hitRowClamped = (
+    y: number
+  ): { id: string; pos: "before" | "after" } | null => {
+    const rows = rowEls();
+    if (rows.length === 0) return null;
+    const first = rows[0].getBoundingClientRect();
+    const last = rows[rows.length - 1].getBoundingClientRect();
+    // 夹落在首末行之间，指针在列表外的空白处也能得到有效落点
+    const clamped = Math.min(Math.max(y, first.top), Math.max(last.bottom - 0.5, first.top));
+    return hitRow(clamped);
+  };
+
   // 歌单胶囊是否溢出（决定要不要在右缘加渐隐提示）
   const stripRef = useRef<HTMLDivElement>(null);
   const [stripOverflow, setStripOverflow] = useState(false);
 
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
+  // 自绘水平滚动条几何（thumb left/width）。原生 4px 条抓不住、丢了 grab 会触发
+  // track 翻页 → 不跟手；所以关掉原生条，改自绘 thumb + pointer capture 拖动。
+  const [stripGeom, setStripGeom] = useState({ left: 0, width: 0 });
+  const [stripDragging, setStripDragging] = useState(false);
+  // 平时隐藏，鼠标移到「滚动条轨道区」才显示；拖动中保持可见。
+  // 参考原生滚动条"悬停才现身"的行为，避免常驻一根 4px 条破坏胶囊行美感。
+  const [stripHover, setStripHover] = useState(false);
+  const stripHideTimer = useRef<number>(0);
 
   const recalcStrip = () => {
     const el = stripRef.current;
     if (!el) return;
     const max = el.scrollWidth - el.clientWidth;
-    setStripOverflow(max > 2);
+    const overflow = max > 2;
+    setStripOverflow(overflow);
     setCanLeft(el.scrollLeft > 2);
     setCanRight(el.scrollLeft < max - 2);
+    if (!overflow || el.scrollWidth <= 0) return;
+    // thumb 宽度取 28%~60%：之前 min 12px 在窄面板里只剩一小截，视觉上细碎。
+    const ratio = el.clientWidth / el.scrollWidth;
+    setStripGeom({
+      left: el.scrollLeft * ((el.clientWidth - el.clientWidth * ratio) / max),
+      width: Math.max(el.clientWidth * 0.28, el.clientWidth * ratio),
+    });
   };
+
+  /** 自绘 thumb 拖动：pointer capture 后 pointermove 直接写 scrollLeft，不丢 grab。 */
+  const onThumbDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const el = stripRef.current;
+    if (!el) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const thumb = e.currentTarget;
+    thumb.setPointerCapture(e.pointerId);
+    setStripDragging(true);
+    const startX = e.clientX;
+    const startLeft = el.scrollLeft;
+    const max = el.scrollWidth - el.clientWidth;
+    // 拖拽系数按 thumb 自身宽度算：thumb 位移 1px → 内容滚动 max/trackW px
+    const trackW = Math.max(1, el.clientWidth - stripGeom.width);
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      el.scrollLeft = Math.max(0, Math.min(max, startLeft + (dx / trackW) * max));
+    };
+    const up = () => {
+      setStripDragging(false);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      try {
+        thumb.releasePointerCapture(e.pointerId);
+      } catch {
+        // 已释放（元素被卸载等）
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+
+  /** 点 track（thumb 之外）翻一页 */
+  const onTrackDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const el = stripRef.current;
+    if (!el) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const dir = x < stripGeom.left ? -1 : 1;
+    scrollStrip(dir);
+  };
+
+  /** 鼠标进入/离开轨道区：进入立即显示，离开延迟 180ms 隐藏（防抖，避免边缘抖动闪）。 */
+  const showStrip = () => {
+    window.clearTimeout(stripHideTimer.current);
+    setStripHover(true);
+  };
+  const scheduleHideStrip = () => {
+    window.clearTimeout(stripHideTimer.current);
+    if (stripDragging) return; // 拖动中不隐藏
+    stripHideTimer.current = window.setTimeout(() => setStripHover(false), 180);
+  };
+  useEffect(() => () => window.clearTimeout(stripHideTimer.current), []);
 
   const scrollStrip = (dir: 1 | -1) => {
     const el = stripRef.current;
@@ -275,17 +368,63 @@ export function QueuePanel({
   //
   // 拖拽期间在 document 上挂 move/up（不挂在行上 —— 鼠标移出该行就丢了）。
   // pointerup 里用「最后一次 dragOver」落盘；没经过任何行（拖到列表外）则取消。
+  //
+  // 自动滚动：指针进入列表上/下边界的热区后，rAF 循环按距离加速滚动。
+  // 否则 hitRow 只能命中视野内的行 → 只能同屏内调整排序，拖不到列表外。
   useEffect(() => {
     if (!dragFrom) return;
+    const EDGE = 44; // 热区高度（px）：进入距边界 44px 内开始滚动
+    const MAX_SPEED = 18; // 每帧最大滚动量（px @60fps ≈ 1080px/s）
+    let rafId = 0;
+
+    /** 每帧一步：按 pointerY 距上/下边界的距离算滚动量，改了 scrollTop 就重算落点 */
+    const tick = () => {
+      const box = listRef.current;
+      if (!box) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      const r = box.getBoundingClientRect();
+      const y = pointerYRef.current;
+      let dy = 0;
+      if (y < r.top + EDGE) {
+        // 越靠近上边界越快；越出边界则按超出量继续加速（封顶 MAX_SPEED）
+        const d = r.top + EDGE - y;
+        dy = -Math.min(MAX_SPEED, Math.ceil((d / EDGE) * MAX_SPEED));
+      } else if (y > r.bottom - EDGE) {
+        const d = y - (r.bottom - EDGE);
+        dy = Math.min(MAX_SPEED, Math.ceil((d / EDGE) * MAX_SPEED));
+      }
+      if (dy !== 0) {
+        const before = box.scrollTop;
+        box.scrollTop = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, before + dy));
+        if (box.scrollTop !== before) {
+          // 滚动后视野变了，落点也跟着移动
+          const hit = hitRowClamped(y);
+          setDragOver((prev) => {
+            if (!hit) return null;
+            if (prev && prev.id === hit.id && prev.pos === hit.pos) return prev;
+            return hit;
+          });
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
     const onMove = (e: PointerEvent) => {
-      const hit = hitRow(e.clientY);
+      pointerYRef.current = e.clientY;
+      const hit = hitRowClamped(e.clientY);
       setDragOver((prev) => {
         if (!hit) return null; // 移出所有行 → 清掉插入线
         if (prev && prev.id === hit.id && prev.pos === hit.pos) return prev; // 没变，避免重渲染
         return hit;
       });
     };
+    const finish = () => {
+      window.cancelAnimationFrame(rafId);
+    };
     const onUp = () => {
+      finish();
       if (dragOver) dropAt(dragOver.id, dragOver.pos);
       else {
         setDragFrom(null);
@@ -294,13 +433,18 @@ export function QueuePanel({
     };
     // pointercancel：窗口失焦 / 系统打断 → 当作取消
     const onCancel = () => {
+      finish();
       setDragFrom(null);
       setDragOver(null);
     };
     document.addEventListener("pointermove", onMove);
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onCancel);
+    // 从拖拽开始就启动滚动循环（没到热区时只是空转，一帧的事）；
+    // rAF 只在有滚动时才写 state，不滚动时零渲染。
+    rafId = window.requestAnimationFrame(tick);
     return () => {
+      finish();
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onCancel);
@@ -409,7 +553,7 @@ export function QueuePanel({
             <span className="pill h-[19px] shrink-0 px-1.5 text-[10px]">{songs.length}</span>
           </div>
           <p className="mt-0.5 text-[10.5px] font-medium text-ink-3">
-            {busy ? busy : `共 ${formatTime(totalMs, true)} · 双击播放`}
+            {busy ? busy : `共 ${formatTime(totalMs, true)}`}
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -468,68 +612,97 @@ export function QueuePanel({
         · 每个胶囊 max-w + truncate：名字再长也只是一个圆角条，不会撑爆行。
         · 溢出时右缘渐隐，提示"还能往右滚"。
       */}
-      <div className="mt-2 flex items-center gap-1 px-4 pb-1">
-        {/* 左右各一个箭头：横向滚动没有可见滚动条时，用户根本不知道右边还有歌单。
-            箭头只在对应方向还有内容时出现，点一下滚半屏。 */}
-        {stripOverflow && canLeft && (
-          <button
-            className="icon-btn h-6 w-5 shrink-0"
-            onClick={() => scrollStrip(-1)}
-            title="左边的歌单"
-          >
-            <ChevronLeft size={12} strokeWidth={2.6} />
-          </button>
-        )}
-        <div
-          ref={stripRef}
-          onWheel={(e) => {
-            // 竖滚轮转横向：鼠标在胶囊行上时不用去够滚动条
-            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-              stripRef.current?.scrollBy({ left: e.deltaY, behavior: "smooth" });
-            }
-          }}
-          onScroll={recalcStrip}
-          className="chip-strip flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 pr-0.5"
-          style={
-            stripOverflow
-              ? {
-                  maskImage:
-                    "linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%)",
-                  WebkitMaskImage:
-                    "linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%)",
-                }
-              : undefined
-          }
+      {/* pb-4 + strip pb-1：给下方自绘滚动条（轨道 8px + 条 4px）留足呼吸空间，
+          否则轨道紧贴胶囊行（用户反馈"挨得太近"）。 */}
+      <div className="mt-2 flex items-center gap-1 px-4 pb-4">
+        {/* 左右箭头**常驻占位**（固定 20px，不条件渲染）：
+            之前按 canLeft/canRight 条件增删，滚动时箭头一出现/消失，
+            胶囊行宽度跟着变 → 整个 strip 重排、视觉跳。现在只切 visibility。 */}
+        <button
+          className={cn(
+            "icon-btn h-6 w-5 shrink-0",
+            !(stripOverflow && canLeft) && "invisible"
+          )}
+          disabled={!(stripOverflow && canLeft)}
+          onClick={() => scrollStrip(-1)}
+          title="左边的歌单"
         >
-          <button
-            className="pill h-7 shrink-0 px-2.5"
-            data-active={currentId === LIBRARY_ID}
-            onClick={() => void goTo(LIBRARY_ID)}
+          <ChevronLeft size={12} strokeWidth={2.6} />
+        </button>
+        <div className="relative min-w-0 flex-1">
+          <div
+            ref={stripRef}
+            onWheel={(e) => {
+              // 竖滚轮转横向：鼠标在胶囊行上时不用去够滚动条
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                stripRef.current?.scrollBy({ left: e.deltaY, behavior: "smooth" });
+              }
+            }}
+            onScroll={recalcStrip}
+            className="chip-strip flex items-center gap-1.5 overflow-x-auto pr-0.5 pb-1"
+            style={
+              stripOverflow
+                ? {
+                    maskImage:
+                      "linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%)",
+                    WebkitMaskImage:
+                      "linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%)",
+                  }
+                : undefined
+            }
           >
-            全部音乐
-          </button>
-          {playlists.map((p) => (
             <button
-              key={p.id}
-              className="pill h-7 max-w-[132px] shrink-0 truncate px-2.5"
-              data-active={currentId === p.id}
-              onClick={() => void goTo(p.id)}
-              onContextMenu={(e) => playlistMenu(e, p.id, p.name)}
-              title={`${p.name} · ${p.songIds.length} 首`}
+              className="pill h-7 shrink-0 px-2.5"
+              data-active={currentId === LIBRARY_ID}
+              onClick={() => void goTo(LIBRARY_ID)}
             >
-              {p.name}
+              全部音乐
             </button>
-          ))}
+            {playlists.map((p) => (
+              <button
+                key={p.id}
+                className="pill h-7 max-w-[132px] shrink-0 truncate px-2.5"
+                data-active={currentId === p.id}
+                onClick={() => void goTo(p.id)}
+                onContextMenu={(e) => playlistMenu(e, p.id, p.name)}
+                title={`${p.name} · ${p.songIds.length} 首`}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+          {/* 自绘水平滚动条：原生条已隐藏（.chip-strip 的 scrollbar-width:none）。
+              thumb 视觉 4px、判定区透明加高到 12px，抓不住/丢 grab 的问题消失。 */}
+          {stripOverflow && (
+            <div
+              className="absolute inset-x-0 bottom-0 z-10 h-2 cursor-pointer"
+              style={{ transform: "translateY(4px)" }}
+              onPointerDown={onTrackDown}
+              onMouseEnter={showStrip}
+              onMouseLeave={scheduleHideStrip}
+              aria-hidden
+            >
+              <div
+                className="chip-strip-thumb absolute bottom-0 left-0 h-1 cursor-grab rounded-full active:cursor-grabbing"
+                data-visible={stripHover || stripDragging}
+                data-dragging={stripDragging}
+                style={{ left: stripGeom.left, width: stripGeom.width }}
+                onPointerDown={onThumbDown}
+              />
+            </div>
+          )}
         </div>
-        {stripOverflow && canRight && (
-          <button
-            className="icon-btn h-6 w-5 shrink-0"
-            onClick={() => scrollStrip(1)}
-            title="右边的歌单"
-          >
-            <ChevronRight size={12} strokeWidth={2.6} />
-          </button>
-        )}
+        <button
+          className={cn(
+            "icon-btn h-6 w-5 shrink-0",
+            !(stripOverflow && canRight) && "invisible"
+          )}
+          disabled={!(stripOverflow && canRight)}
+          onClick={() => scrollStrip(1)}
+          title="右边的歌单"
+        >
+          <ChevronRight size={12} strokeWidth={2.6} />
+        </button>
         <button
           className="icon-btn h-7 w-7 shrink-0"
           onClick={() => {
@@ -575,7 +748,7 @@ export function QueuePanel({
       </div>
 
       {/* 列表 */}
-      <div className="scroll-thin mt-1 min-h-0 flex-1 overflow-y-auto px-2">
+      <div ref={listRef} className="scroll-thin mt-1 min-h-0 flex-1 overflow-y-auto px-2">
         {filtered.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <ListMusic size={22} className="text-ink-3/60" strokeWidth={1.6} />
@@ -619,11 +792,6 @@ export function QueuePanel({
                 />
               );
             })}
-            {filtered.length > MAX_ROWS && (
-              <p className="px-3 py-2 text-center text-[10.5px] text-ink-3">
-                仅显示前 {MAX_ROWS} 首，可用搜索快速定位
-              </p>
-            )}
           </div>
         )}
       </div>

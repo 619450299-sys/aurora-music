@@ -562,25 +562,19 @@ function BitPerfectGuide({
                         {it.ok ? "已达成" : "未达成"}
                       </span>
                     </p>
-                    <p className="mt-0.5 text-[10px] leading-[1.5] text-ink-3">
-                      {it.ok ? it.how : it.fail}
-                    </p>
                   </div>
                 </li>
               ))}
             </ol>
-
-            <div className="mt-2.5 rounded-[9px] bg-white/60 p-2">
-              <p className="text-[10px] leading-[1.55] text-ink-2">
-                <span className="font-semibold text-ink">四项全绿之后</span>
-                ：解码出的 PCM 会<span className="font-semibold text-ink">原样</span>
-                送进声卡，不经混音器、不重采样、不做任何 DSP，这才是「比特完美」。
-                上面的绿标只在四项同时满足时才亮。
+            {/* 精简版比特完美说明：默认折叠在展开区里，不占常驻版面 */}
+            <div className="mt-2.5 space-y-1 border-t border-white/50 pt-2 text-[10px] leading-relaxed text-ink-3">
+              <p>
+                <b className="text-ink-2">四项全绿才叫比特完美</b>：PCM 原样送进声卡，
+                不经混音器、不重采样、不做 DSP。
               </p>
-              <p className="mt-1.5 text-[9.5px] leading-[1.55] text-ink-3">
-                说明：软件音量不参与判定 —— 独占下音量是声卡侧的衰减，不影响数据路径。
-                另外若声卡驱动本身会对 44.1k 做内部转换（部分板载声卡如此），
-                那是硬件层面的事，软件无法感知也无法绕过。
+              <p>
+                ⓘ 软件音量不计入判定（独占下是声卡侧衰减）；部分板载声卡驱动会对
+                44.1k 自行转换，那是硬件层面，软件无法绕过。
               </p>
             </div>
           </motion.div>

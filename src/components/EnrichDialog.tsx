@@ -206,6 +206,28 @@ export function EnrichDialog({ open, onClose, ids, want: initialWant }: Props) {
 
   const pct = progress.total > 0 ? (progress.done / progress.total) * 100 : 0;
 
+  /** 可勾选（能写入）的曲目 id 集合 */
+  const selectableIds = useMemo(
+    () =>
+      matches
+        .filter((m) => m.confidence !== "none" && (m.willWriteLyric || m.willWriteCover))
+        .map((m) => m.id),
+    [matches]
+  );
+  const allSelected = selectableIds.length > 0 && selectableIds.every((id) => chosen.has(id));
+  const someSelected = selectableIds.some((id) => chosen.has(id));
+  const toggleAll = () => {
+    setChosen((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const id of selectableIds) next.delete(id);
+      } else {
+        for (const id of selectableIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
   return (
     <Dialog
       open={open}
@@ -281,6 +303,27 @@ export function EnrichDialog({ open, onClose, ids, want: initialWant }: Props) {
     >
       {/* 选项区 */}
       <div className="mb-3 flex shrink-0 flex-wrap items-center gap-4 rounded-inner border border-white/60 bg-white/40 px-3 py-2.5">
+        {/* 左侧全选：勾选/取消所有「可写入」的曲目 */}
+        <label
+          className={cn(
+            "flex items-center gap-2 text-[12px] font-medium text-ink-2",
+            selectableIds.length === 0 && "pointer-events-none opacity-50"
+          )}
+          title="勾选全部可写入的曲目"
+        >
+          <input
+            type="checkbox"
+            checked={allSelected}
+            ref={(el) => {
+              if (el) el.indeterminate = !allSelected && someSelected;
+            }}
+            onChange={toggleAll}
+            disabled={selectableIds.length === 0}
+            className="accent-[var(--accent)]"
+          />
+          全选
+        </label>
+        <span className="h-4 w-px shrink-0 bg-[var(--line)]" aria-hidden />
         <label className="flex items-center gap-2 text-[12px] font-medium text-ink-2">
           <input
             type="checkbox"
