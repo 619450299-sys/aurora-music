@@ -1,4 +1,4 @@
-# Aurora Music 2.0
+# Aurora Music
 
 [![Release](https://img.shields.io/github/v/release/wunian-dev/aurora-music?style=flat-square&color=7c6bd9)](https://github.com/wunian-dev/aurora-music/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/wunian-dev/aurora-music/total?style=flat-square&color=7c6bd9)](https://github.com/wunian-dev/aurora-music/releases)
@@ -11,7 +11,8 @@
 - 前端：React 18 + TypeScript + Vite + Tailwind + 自建 shadcn 风格组件 + Framer Motion
 - 后端：Rust `#[tauri::command]`，负责文件读写、音频头解析、歌词解析、目录扫描、设置持久化、网络导入、系统调用
 - 播放：**Rust 端 PCM 解码 → ring buffer → WASAPI 输出**（共享 / 独占两种），EQ、动态链、FFT 全在 Rust 里跑，前端只负责把频谱画出来
-- 视觉：浅紫玻璃拟态（冷白画布 + 淡紫渐变 + 白色毛玻璃卡片 + 单一紫罗兰强调色）
+- 视觉：玻璃拟态工作台 —— 9 套主题（梦幻紫 / 雾蓝 / 翡翠绿 / 黑白灰 / 烈焰红 / 暖纸 / 深海蓝 / 尊贵金 / **暗黑**），外观页 3×3 选择
+- 扩展：自定义音源脚本（兼容洛雪 `lx` 协议，本地 / 在线导入）、在线收听（边下边播 + 本地缓存）、网络下载（网易云 / 酷狗 / QQ音乐 / 酷我 / 咪咕）、听歌成就、曲库体检、软件内更新下载
 
 ## 技术特性
 
@@ -46,10 +47,30 @@
 ### 界面
 
 - **48 段实时频谱**：真实 PCM 做 FFT，峰值保持 + 电平跟随 + 软拐点
-- **逐字歌词扫色**：按字定时推进，长音有单独的字形隆起动画（阈值可调）
+- **逐字歌词扫色**：按字定时推进，长音有单独的字形隆起动画（阈值可调）；无时间轴的纯文本歌词自动降级为静态展示
 - **桌面歌词**：独立透明置顶窗口，不占主窗口版面
+- **9 套主题**：浅色 8 套 + **暗黑主题**（深灰黑画布 / 深色玻璃 / 冷紫强调，整套令牌覆盖，不改布局）；外观页 3×3 网格切换
+- **最小化到托盘**：默认关闭窗口即最小化到托盘，可设置改为直接退出
 - **契约机器守护**：`scripts/check-contract.mjs` 在每次 build 前比对 Rust 命令
   签名与前端 `invoke` 参数，对不上直接中止打包
+
+### 网络下载与在线收听
+
+- **多平台搜索 / 下载**：网易云、酷狗、QQ音乐、酷我、咪咕（聚合搜索，按音质降级链取链，自动回写标签与内嵌封面）
+- **在线收听**：搜索结果每行「在线收听」——先预检真能播（320k 优先，Range 拉前 64KB 校验音频魔数）才加入歌曲列表；边缓存到本地边播放，缓存可离线复用（上限 1GB，LRU 自动淘汰，关于页可查看 / 清理）；自动内嵌封面与歌词；列表 / 播放页 / 体检带「在线」标识；同一首歌已下载本地版时直接播放本地版，下载完成后自动替换在线版
+- **自定义音源脚本**：兼容洛雪 `lx` 协议（`lx.request` / `lx.utils` / `inited` / `request` / `updateAlert`），本地导入或在线导入，隔离沙箱运行；启用后可作为取链 / 歌词 / 封面的来源，脚本失败自动回落内置源并显示原因
+- **音源脚本失败免责**：自定义音源失败时提示第三方脚本原因，与内置音源无关
+
+### 曲库体检与听歌成就
+
+- **曲库体检**：6 个维度（缺失文件 / 重复曲目 / 标签残缺 / 低码率·假无损 / 无歌词·无封面 / 命名不规范），只读扫描；支持一键补全、批量改名、导出 CSV；在线歌曲同样参与体检（命名维度自动跳过）
+- **听歌成就**：段位 / 隐藏成就 / 奖杯动画 / 侧栏红点，统计听歌时长、天连续、不同歌曲数、深夜听歌等；在线歌曲与本地歌曲一并计入
+
+### 软件内更新
+
+- 启动后台检查新版本（只提示不自动安装）：标题栏「新版本」徽标 + 弹窗展示更新说明
+- 支持**软件内直接下载**安装包（GitHub 直链，失败自动切换国内镜像；SHA-256 校验与大小/PE 头校验；带进度条；关闭弹窗不中断，完成后标题栏亮红点）
+- 下载完成后可「立即安装」启动安装向导（等价双击安装包，非静默安装），或「打开所在文件夹」定位到安装包
 
 ### 数据安全
 
@@ -66,14 +87,16 @@
 |---|---|
 | ![音效](docs/screenshots/eq.jpg) | ![启动页](docs/screenshots/welcome.jpg) |
 
+<!-- 新增截图待补充（放 docs/screenshots/ 后把表格加回这里）：dark.jpg（暗黑主题主界面）/ themes.jpg（外观页 3×3 主题）/ search.jpg（搜索页＋在线收听按钮）/ sources.jpg（自定义音源脚本页）/ health.jpg（曲库体检）/ achievements.jpg（听歌成就）/ update.jpg（更新提示弹窗＋进度条） -->
+
 ## 下载
 
 不想装 Rust / Node 环境的话，直接取现成安装包：
 
 | 版本 | 大小 | 下载 |
 |---|---|---|
-| **安装版** | 3.3 MB | [Aurora-Music-2.4.0-Setup.exe](https://github.com/wunian-dev/aurora-music/releases/latest/download/Aurora-Music-2.4.0-Setup.exe) |
-| **便携版** | 9.0 MB | [Aurora-Music-2.4.0-Portable.exe](https://github.com/wunian-dev/aurora-music/releases/latest/download/Aurora-Music-2.4.0-Portable.exe) |
+| **安装版** | 3.5 MB | [Aurora-Music-2.4.0-Setup.exe](https://github.com/wunian-dev/aurora-music/releases/latest/download/Aurora-Music-2.4.0-Setup.exe) |
+| **便携版** | 9.5 MB | [Aurora-Music-2.4.0-Portable.exe](https://github.com/wunian-dev/aurora-music/releases/latest/download/Aurora-Music-2.4.0-Portable.exe) |
 
 - 安装版：装进系统，带开始菜单与卸载项
 - 便携版：免安装，解压即用，不写注册表
@@ -89,16 +112,19 @@ src/                    前端
   lib/karaoke.ts        逐字扫色与长音判定
   lib/audio.ts          Web Audio 引擎（浏览器预览模式用，桌面版走 Rust 引擎）
   store/                zustand：库、播放器、设置、提示
-  components/           界面（NowPlaying / Lyrics / Queue / Visualizer / 对话框…）
+  components/           界面（NowPlaying / Lyrics / Queue / Visualizer / 下载搜索 / 音源脚本 / 体检 / 成就 / 更新提示…）
   LyricsWindow.tsx      桌面歌词（独立窗口，透明置顶）
 src-tauri/src/
   audio/                解码 → ring → 输出；EQ / 动态链 / 频谱 / WASAPI 独占
   native_playback.rs    Rust 播放引擎：装载、起播、seek、排空、位置现算
-  state.rs              Song/Playlist 模型 + 原子落盘 + 旧版数据迁移
+  state.rs              Song/Playlist/OnlineMeta 模型 + 原子落盘 + 旧版数据迁移
+  online.rs             在线收听：预检 / 缓存 / 封面内嵌 / 歌词落盘 / 1GB LRU / 去重
+  library_health.rs     曲库体检（6 维度）
+  sources/              自定义音源脚本（洛雪 lx 协议桥 / 沙箱运行时 / 校验 / 更新提示）
   audio_meta.rs         MP3/FLAC/WAV/OGG/MP4 时长解析（读文件头，零依赖）
   lrc.rs                LRC / SRT 解析（UTF-8 / GBK 自动识别，支持 offset）
   media.rs              media:// 协议：Range 分段 + CORS
-  download/             网络导入：平台 adapter + 任务队列 + 标签回写
+  download/             网络导入：平台 adapter + 任务队列 + 标签回写 + 版本检查
   commands.rs           全部命令 + 后台线程调度
   shutdown.rs           退出流程（门闩 + 有界清理）
 ```
@@ -143,6 +169,8 @@ npm run preview:build && npm run preview:serve   # http://localhost:4180/preview
 - `library.json` 音乐库与歌单（临时文件 + 原子 rename 写入）
 - `settings.json` 音量 / 播放模式 / 音效 / 主题 / 歌词样式
 - `cache/songs`、`cache/lyrics` 网络导入缓存
+- `stream/` 在线收听缓存（音频 + 同名 `.lrc` 歌词，上限 1GB，LRU 自动淘汰）
+- `updates/` 软件内更新下载的安装包
 
 首次启动会自动接管旧版 `%APPDATA%\PersonalMusicPlayer\music_data.json` 的歌单。
 
