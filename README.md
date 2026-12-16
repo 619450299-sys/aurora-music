@@ -87,7 +87,17 @@
 |---|---|
 | ![音效](docs/screenshots/eq.jpg) | ![启动页](docs/screenshots/welcome.jpg) |
 
-<!-- 新增截图待补充（放 docs/screenshots/ 后把表格加回这里）：dark.jpg（暗黑主题主界面）/ themes.jpg（外观页 3×3 主题）/ search.jpg（搜索页＋在线收听按钮）/ sources.jpg（自定义音源脚本页）/ health.jpg（曲库体检）/ achievements.jpg（听歌成就）/ update.jpg（更新提示弹窗＋进度条） -->
+| 暗黑主题主界面 | 外观页（9 主题 3×3） |
+|---|---|
+| ![暗黑主题](docs/screenshots/dark.jpg) | ![外观主题](docs/screenshots/themes.jpg) |
+
+| 搜索与在线收听 | 自定义音源脚本 |
+|---|---|
+| ![搜索](docs/screenshots/search.jpg) | ![音源脚本](docs/screenshots/sources.jpg) |
+
+| 曲库体检 | 听歌成就 |
+|---|---|
+| ![曲库体检](docs/screenshots/health.jpg) | ![听歌成就](docs/screenshots/achievements.jpg) |
 
 ## 下载
 
