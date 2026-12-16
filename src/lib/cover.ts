@@ -27,7 +27,7 @@ export interface CoverEntry {
 interface CoverState {
   entries: Record<string, CoverEntry>;
   /** 本地文件封面（按文件路径） */
-  loadLocal(path: string): void;
+  loadLocal(path: string, meta?: { name?: string; artist?: string; album?: string }): void;
   /** 远程封面（按 URL + Referer） */
   loadRemote(url: string, referer?: string): void;
 }
@@ -42,7 +42,7 @@ const EMPTY: CoverEntry = { source: "none", loading: false };
 export const useCovers = create<CoverState>((set, get) => ({
   entries: {},
 
-  loadLocal(path) {
+  loadLocal(path, meta) {
     const key = `local:${path}`;
     if (!path) return;
     const cur = get().entries[key];
@@ -53,29 +53,32 @@ export const useCovers = create<CoverState>((set, get) => ({
       entries: { ...s.entries, [key]: { source: "local", loading: true } },
     }));
     // 🔴 必须 catch：失败静默会让封面永远转圈，且看不到任何线索
-    api
-      .trackCover(path)
-      .then((cover) => {
+    // 先把「内嵌封面」与「自定义音源 local 源的 pic」并行拿：内嵌优先，没有就用脚本返回的图。
+    const fromEmbed = api.trackCover(path).catch((e) => {
+      console.warn(`[cover] 读取本地封面失败 ${path}:`, e);
+      return null;
+    });
+    const fromSrc = meta
+      ? api
+          .sourcesLocalPic(meta.name || "", meta.artist || "", meta.album || "", path)
+          .catch(() => null)
+      : Promise.resolve(null);
+    Promise.all([fromEmbed, fromSrc])
+      .then(([cover, srcCover]) => {
+        const pick = cover?.dataBase64 ? cover : srcCover;
         set((s) => ({
           entries: {
             ...s.entries,
-            [key]: cover?.dataBase64
+            [key]: pick?.dataBase64
               ? {
-                  url: `data:${cover.mime || "image/jpeg"};base64,${cover.dataBase64}`,
+                  url: `data:${pick.mime || "image/jpeg"};base64,${pick.dataBase64}`,
                   source: "local",
                   loading: false,
                 }
               : { source: "none", loading: false },
           },
         }));
-        if (!cover?.dataBase64) negative.add(key);
-      })
-      .catch((e) => {
-        console.warn(`[cover] 读取本地封面失败 ${path}:`, e);
-        negative.add(key);
-        set((s) => ({
-          entries: { ...s.entries, [key]: { source: "none", loading: false } },
-        }));
+        if (!pick?.dataBase64) negative.add(key);
       })
       .finally(() => inflight.delete(key));
   },
@@ -129,12 +132,15 @@ export function coverEntryForRemote(url: string): CoverEntry {
 }
 
 /** 组件里用：订阅一条封面记录，并在首次渲染时触发加载 */
-export function useLocalCover(path: string | undefined): CoverEntry {
+export function useLocalCover(
+  path: string | undefined,
+  meta?: { name?: string; artist?: string; album?: string }
+): CoverEntry {
   const entry = useCovers((s) => (path ? s.entries[`local:${path}`] ?? EMPTY : EMPTY));
   const load = useCovers((s) => s.loadLocal);
   if (path && !entry.url && !entry.loading && !negative.has(`local:${path}`)) {
     // 在渲染中触发是安全的：loadLocal 里做了 inflight 去重
-    queueMicrotask(() => load(path));
+    queueMicrotask(() => load(path, meta));
   }
   return entry;
 }

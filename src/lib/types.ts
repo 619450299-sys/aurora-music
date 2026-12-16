@@ -210,6 +210,29 @@ export interface SnifferRulesInfo {
   valid: boolean;
 }
 
+/** 自定义音源条目（不含脚本原文；副本存在 sources.json） */
+export interface UserSourceInfo {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  author: string;
+  homepage: string;
+  sourcePath: string | null;
+  sourceUrl: string | null;
+  allowShowUpdateAlert: boolean;
+  importedAt: number;
+  /** 静态分析到的音源平台名（只作展示） */
+  sources?: string[];
+}
+
+export interface UserSourceState {
+  apis: UserSourceInfo[];
+  activeId: string | null;
+  /** 每次启用/停用/删除激活项递增，运行时据此判断 iframe 是否过期 */
+  activeVersion?: number;
+}
+
 export type SourceState = "ok" | "empty" | "timeout" | "error";
 
 export interface SourceStatus {

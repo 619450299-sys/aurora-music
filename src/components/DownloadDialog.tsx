@@ -1,8 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  ArrowDownToLine,
+import { ArrowDownToLine,
   ArrowRight,
   CheckCircle2,
   CircleSlash,
@@ -21,6 +20,7 @@ import {
   TriangleAlert,
   X,
   FolderOpen,
+  ShieldAlert,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
@@ -230,7 +230,13 @@ export function DownloadDialog({ open, onClose, anchor }: Props) {
    */
   const downloadFromSearch = async (r: SearchResult) => {
     try {
-      const song = await api.resolveTrack(r.sourceId, r.trackId, r.requestedQuality);
+      const song = await api.resolveTrack(r.sourceId, r.trackId, r.requestedQuality, {
+        name: r.title,
+        artist: r.artist,
+        album: r.album,
+        durationSecs: r.durationSecs,
+        coverUrl: r.coverUrl,
+      });
       await api.downloadEnqueue(song);
       const actual = song.availableQuality;
       toast.info(
@@ -689,10 +695,21 @@ function TaskRow({ task, onChanged }: { task: DownloadTask; onChanged(): Promise
         </>
       )}
       {task.state === "failed" && task.error && (
-        <div className="mt-1.5 flex items-start gap-1.5 rounded-[8px] bg-[rgba(240,67,92,0.09)] px-2 py-1 text-[10px] leading-snug text-[#B71F35]">
-          <CircleSlash size={11} className="mt-0.5 shrink-0" />
-          {task.error}
-        </div>
+        <>
+          <div className="mt-1.5 flex items-start gap-1.5 rounded-[8px] bg-[rgba(240,67,92,0.09)] px-2 py-1 text-[10px] leading-snug text-[#B71F35]">
+            <CircleSlash size={11} className="mt-0.5 shrink-0" />
+            {task.error}
+          </div>
+          {/* 免责声明：失败原因可能来自第三方自定义音源脚本（其上游接口失效/限流），
+              不是本软件内置源的问题 —— 明确标出来，避免用户误以为软件坏了 */}
+          <p className="mt-1.5 flex items-start gap-1.5 text-[9.5px] leading-relaxed text-ink-3">
+            <ShieldAlert size={11} className="mt-0.5 shrink-0 text-ink-3" />
+            <span>
+              以上失败可能来自<b>第三方音源脚本</b>（其接口失效、限流或返回地址过期），与本软件内置音源无关。
+              可在「设置 → 音源脚本」中更换或停用该脚本后重试。
+            </span>
+          </p>
+        </>
       )}
     </div>
   );

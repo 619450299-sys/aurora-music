@@ -14,6 +14,8 @@ import type {
   SearchResponse,
   Snapshot,
   SnifferRulesInfo,
+  UserSourceInfo,
+  UserSourceState,
   EndpointList,
   DiagnoseResult,
   UpdateCheck,
@@ -298,8 +300,67 @@ export const api = {
   // ---- 关键词搜索（聚合多源）----
   musicSearch: (query: string, preferred?: Quality) =>
     invoke<SearchResponse>("music_search", { query, preferred }),
-  resolveTrack: (sourceId: string, trackId: string, preferred?: Quality) =>
-    invoke<RemoteSong>("resolve_track", { sourceId, trackId, preferred }),
+  resolveTrack: (
+    sourceId: string,
+    trackId: string,
+    preferred?: Quality,
+    hint?: { name?: string; artist?: string; album?: string; durationSecs?: number; coverUrl?: string }
+  ) =>
+    invoke<RemoteSong>("resolve_track", {
+      sourceId,
+      trackId,
+      preferred,
+      name: hint?.name,
+      artist: hint?.artist,
+      album: hint?.album,
+      durationSecs: hint?.durationSecs,
+      coverUrl: hint?.coverUrl,
+    }),
+
+  // ---- 自定义音源（只做壳：不内置、不分发音源）----
+  sourcesList: () => invoke<UserSourceState>("sources_list"),
+  sourcesImportFile: (path: string) =>
+    invoke<{ apiInfo: UserSourceInfo; apiList: UserSourceInfo[] }>("sources_import_file", { path }),
+  sourcesImportUrl: (url: string) =>
+    invoke<{ apiInfo: UserSourceInfo; apiList: UserSourceInfo[] }>("sources_import_url", { url }),
+  sourcesRemove: (ids: string[]) => invoke<UserSourceState>("sources_remove", { ids }),
+  sourcesSetActive: (id: string | null) => invoke<{ activeId: string | null }>("sources_set_active", { id }),
+  /** 运行时：取启动脚本（含已解压原文） */
+  sourcesScript: (id: string) =>
+    invoke<{ id: string; name: string; description: string; version: string; author: string; homepage: string; script: string } | null>(
+      "sources_script",
+      { id }
+    ),
+  /** 运行时：脚本 lx.request 的 Rust 端执行 */
+  sourcesHttp: (url: string, opts: Record<string, unknown>) =>
+    invoke<{ statusCode: number; headers: Record<string, string>; bytes: number; raw: string }>("sources_http", { url, opts }),
+  /** 运行时：脚本 lx.utils.* 的 Rust 端执行 */
+  sourcesCrypto: (op: string, args: unknown[]) => invoke<unknown>("sources_crypto", { op, args }),
+  /** 运行时：inited 后回传声明（白名单求交后） */
+  sourcesSetDeclared: (sources: unknown) => invoke<void>("sources_set_declared", { sources }),
+  /** 运行时：状态查询 */
+  sourcesRuntimeStatus: () => invoke<{ activeId: string | null; declared: unknown; pending: boolean; timeoutMs: number }>("sources_runtime_status"),
+  /** 运行时桥：轮询待处理请求 */
+  sourcesBridgePoll: () => invoke<[number, string] | null>("sources_bridge_poll"),
+  /** 运行时桥：回填结果 */
+  sourcesBridgeRespond: (slotId: number, ok: boolean, json: string) =>
+    invoke<boolean>("sources_bridge_respond", { slotId, ok, json }),
+  /** 运行时桥：取消挂起请求 */
+  sourcesBridgeCancel: () => invoke<void>("sources_bridge_cancel"),
+  /** 自定义音源 local 源 · lyric 动作（未启用/失败 → null，调用方回退本地 .lrc） */
+  sourcesLocalLyric: (name: string, artist: string, album: string, path: string) =>
+    invoke<ParsedLyrics | null>("sources_local_lyric", { name, artist, album, path }),
+  /** 自定义音源 local 源 · pic 动作（未启用/失败 → null） */
+  sourcesLocalPic: (name: string, artist: string, album: string, path: string) =>
+    invoke<CoverArt | null>("sources_local_pic", { name, artist, album, path }),
+  /** updateAlert：脚本发来更新提示 → 按开关决定是否收下 */
+  sourcesAlertPush: (name: string, log: string, updateUrl: string | null) =>
+    invoke<boolean>("sources_alert_push", { name, log, updateUrl }),
+  /** updateAlert：取走待展示的提示（只取一次） */
+  sourcesAlertTake: () => invoke<{ name: string; log: string; updateUrl: string } | null>("sources_alert_take"),
+  /** 设置某音源是否允许弹更新提示 */
+  sourcesSetAllowUpdateAlert: (id: string, allow: boolean) =>
+    invoke<boolean>("sources_set_allow_update_alert", { id, allow }),
 
   // ---- 本地音轨元数据 / 封面（统一走 data: URL）----
   trackMeta: (path: string) => invoke<TrackMeta>("get_track_meta", { path }),

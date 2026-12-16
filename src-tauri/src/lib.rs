@@ -12,6 +12,7 @@ mod media;
 mod native_playback;
 mod pcm_scale;
 mod shutdown;
+mod sources;
 mod state;
 mod tray;
 mod tray_icon;
@@ -47,6 +48,8 @@ pub fn run() {
             logger::init(&st.dir);
             // 嗅探规则：用户手改 > 远端下发 > 内置默认，校验失败自动回退（写日志）
             download::rules::init(&st.dir);
+            // 自定义音源：只加载元数据与副本，不执行任何脚本
+            sources::init(&st.dir);
             // L1 规则热更新：后台线程拉一次（延迟 3s，不抢启动带宽）。
             // 🔴 公钥未配置时直接返回；任何失败都静默降级用本地规则，
             //    绝不影响播放与下载 —— 见 rulesync 模块头部的三道闸门说明。
@@ -168,6 +171,24 @@ pub fn run() {
             commands::sniffer_rules_set,
             commands::sniffer_rules_reset,
             commands::sniffer_rules_test,
+            commands::sources_list,
+            commands::sources_import_file,
+            commands::sources_import_url,
+            commands::sources_remove,
+            commands::sources_set_active,
+            commands::sources_script,
+            commands::sources_http,
+            commands::sources_crypto,
+            commands::sources_set_declared,
+            commands::sources_runtime_status,
+            commands::sources_bridge_poll,
+            commands::sources_bridge_respond,
+            commands::sources_bridge_cancel,
+            commands::sources_local_lyric,
+            commands::sources_local_pic,
+            commands::sources_alert_push,
+            commands::sources_alert_take,
+            commands::sources_set_allow_update_alert,
             commands::achievements_get,
             commands::achievements_set,
             commands::achievements_reset,

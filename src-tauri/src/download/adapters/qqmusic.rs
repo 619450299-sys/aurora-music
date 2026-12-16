@@ -140,6 +140,7 @@ impl QqMusicAdapter {
             quality: Quality::High,
             ext: "m4a".into(),
             referer: referer(),
+            ua: String::new(),
         })
     }
 }

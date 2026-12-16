@@ -24,6 +24,45 @@ import { LIBRARY_ID } from "@/lib/types";
 
 const now = Math.floor(Date.now() / 1000);
 
+// ---- 自定义音源（预览内存态）----
+const previewSourceState = {
+  apis: [
+    {
+      id: "user_api_a1_1001",
+      name: "示例音源（预览）",
+      description: "仅用于界面预览，不执行任何脚本",
+      version: "1.0.0",
+      author: "preview",
+      homepage: "",
+      sourcePath: "C:/Users/demo/示例音源.js",
+      sourceUrl: null,
+      allowShowUpdateAlert: true,
+      importedAt: now,
+      sources: ["酷我音乐", "QQ音乐"],
+    },
+  ] as Array<Record<string, unknown> & { id: string; name: string; sources: string[] }>,
+  activeId: null as string | null,
+};
+const previewSources = () => ({ apis: previewSourceState.apis, activeId: previewSourceState.activeId });
+const previewImport = (name: string, sourcePath: string | null, sourceUrl: string | null) => {
+  const id = `user_api_p_${Date.now()}`;
+  const entry = {
+    id,
+    name: name.replace(/\.js$/, "") || "未命名音源",
+    description: "（预览导入）",
+    version: "1.0.0",
+    author: "preview",
+    homepage: "",
+    sourcePath,
+    sourceUrl,
+    allowShowUpdateAlert: true,
+    importedAt: Math.floor(Date.now() / 1000),
+    sources: ["网易云音乐"],
+  };
+  previewSourceState.apis.push(entry);
+  return { apiInfo: entry, apiList: previewSourceState.apis };
+};
+
 /** 预览模式的成就数据（内存，不落盘） */
 let previewAchievements: Record<string, unknown> = {};
 
@@ -337,6 +376,41 @@ export const api = {
     playing: false,
   }),
   quit: async () => {},
+  // 自定义音源：预览模式内存假装，不落盘
+  sourcesList: async () => previewSources(),
+  sourcesImportFile: async (path: string) => previewImport(path.split(/[\\/]/).pop() || "local.js", path, null),
+  sourcesImportUrl: async (url: string) => previewImport("在线音源（预览）", null, url),
+  sourcesRemove: async (ids: string[]) => {
+    previewSourceState.apis = previewSourceState.apis.filter((a) => !ids.includes(a.id));
+    if (previewSourceState.activeId && ids.includes(previewSourceState.activeId)) previewSourceState.activeId = null;
+    return previewSources();
+  },
+  sourcesSetActive: async (id: string | null) => {
+    previewSourceState.activeId = id;
+    return { activeId: id };
+  },
+  // 运行时：预览模式空实现（不支持执行脚本）
+  sourcesScript: async () => null,
+  sourcesHttp: async () => ({ statusCode: 200, headers: {}, bytes: 2, raw: "{}" }),
+  sourcesCrypto: async (op: string, args: unknown[]) => {
+    if (op === "md5") {
+      // 仅预览测试用：用 SubtleCrypto 出不了 md5，走已知值兜底
+      const a = String(args[0] ?? "");
+      return a === "abc" ? "900150983cd24fb0d6963f7d28e17f72" : "0".repeat(32);
+    }
+    if (op === "deflate" || op === "inflate") return "";
+    return null;
+  },
+  sourcesSetDeclared: async () => {},
+  sourcesRuntimeStatus: async () => ({ activeId: null, declared: {}, pending: false, timeoutMs: 20000 }),
+  sourcesBridgePoll: async () => null as [number, string] | null,
+  sourcesBridgeRespond: async (_slotId: number, _ok: boolean, _json: string) => false,
+  sourcesBridgeCancel: async () => {},
+  sourcesLocalLyric: async () => null,
+  sourcesLocalPic: async () => null,
+  sourcesAlertPush: async () => false,
+  sourcesAlertTake: async () => null,
+  sourcesSetAllowUpdateAlert: async () => true,
   // 嗅探规则：预览模式只回默认值，不写盘
   snifferRulesGet: async () => ({
     effective: {},

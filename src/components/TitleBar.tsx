@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import type { UpdateCheck } from "@/lib/types";
 import { AnchorPopover } from "./ui/AnchorPopover";
 import { UpdateNotice } from "./UpdateNotice";
+import { Button } from "./ui/Button";
 
 export function TitleBar() {
   const songCount = useApp((s) => s.songs.length);
@@ -20,6 +21,9 @@ export function TitleBar() {
   /** 有新版本时非空；点击品牌区弹出提示 */
   const [update, setUpdate] = useState<UpdateCheck | null>(null);
   const [noticeOpen, setNoticeOpen] = useState(false);
+  // 自定义音源 updateAlert 的提示（独立于软件版本更新）
+  const [srcAlert, setSrcAlert] = useState<{ name: string; log: string; updateUrl: string } | null>(null);
+  const [srcNoticeOpen, setSrcNoticeOpen] = useState(true);
   const brandRef = useRef<HTMLButtonElement>(null);
 
   // 后端启动时查到了新版本会推这个事件（延迟 6 秒）
@@ -61,11 +65,32 @@ export function TitleBar() {
     return () => unlisten?.();
   }, []);
 
+  // 自定义音源 updateAlert：轮询后端取待展示提示（只取一次，取到就弹）
+  useEffect(() => {
+    let stopped = false;
+    const timer = window.setInterval(() => {
+      void api
+        .sourcesAlertTake()
+        .then((a) => {
+          if (!stopped && a) {
+            setSrcAlert(a);
+            setSrcNoticeOpen(true);
+          }
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   const win = () => getCurrentWindow();
 
   return (
     <header
       data-tauri-drag-region
+      data-titlebar
       className="relative z-30 flex h-[46px] shrink-0 items-center gap-3 px-3"
     >
       <div data-tauri-drag-region className="flex flex-1 items-center gap-2.5 pl-1">
@@ -120,6 +145,58 @@ export function TitleBar() {
         label="版本更新"
       >
         {update && <UpdateNotice data={update} onClose={() => setNoticeOpen(false)} />}
+      </AnchorPopover>
+
+      {/* 自定义音源更新提示（updateAlert）：同样锚点展开，粘在品牌区旁边 */}
+      <AnchorPopover
+        open={srcNoticeOpen && !!srcAlert}
+        onClose={() => setSrcNoticeOpen(false)}
+        anchor={brandRef.current}
+        width={360}
+        label="音源更新提示"
+      >
+        {srcAlert && (
+          <div className="flex flex-col">
+            <div className="flex items-start gap-2.5 px-4 pb-3 pt-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-[12.5px] font-semibold text-ink">
+                  音源「{srcAlert.name}」提示
+                </p>
+              </div>
+              <button
+                onClick={() => setSrcNoticeOpen(false)}
+                aria-label="关闭"
+                className="-mr-1 -mt-1 shrink-0 rounded-[7px] p-1 text-ink-3 transition hover:bg-white/60 hover:text-ink"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="mx-4 mb-3 max-h-52 overflow-y-auto rounded-inner border border-white/50 bg-white/45 p-2.5">
+              <pre className="whitespace-pre-wrap font-sans text-[10.5px] leading-relaxed text-ink-2">
+                {srcAlert.log}
+              </pre>
+            </div>
+            <p className="mx-4 mb-2 text-[9.5px] leading-relaxed text-ink-3">
+              该提示由第三方音源脚本发出，内容与真实性由其作者负责，与本软件无关。
+            </p>
+            <div className="flex items-center justify-end gap-2 border-t border-white/50 px-4 py-3">
+              <Button size="sm" variant="ghost" onClick={() => setSrcNoticeOpen(false)}>
+                稍后
+              </Button>
+              {srcAlert.updateUrl && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    void api.openExternal(srcAlert.updateUrl).catch(() => {});
+                    setSrcNoticeOpen(false);
+                  }}
+                >
+                  查看更新
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
       </AnchorPopover>
 
       <div

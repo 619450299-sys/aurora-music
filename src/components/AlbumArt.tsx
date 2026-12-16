@@ -24,7 +24,7 @@ interface AlbumArtProps {
  * 所以内嵌图放在 Avatar 里，装饰层在外层 div 上。
  */
 export function AlbumArt({ song, playing = false, className, rounded = "rounded-[26px]" }: AlbumArtProps) {
-  const cover = useLocalCover(song?.filepath);
+  const cover = useLocalCover(song?.filepath, song ? { name: song.title, artist: song.artist, album: song.album } : undefined);
   const seed = song ? `${song.title}${song.artist}` : "aurora";
   const hue = hashHue(seed, 44, 252);
   const hue2 = hue + 26;
@@ -154,7 +154,10 @@ export function SongAvatar({
    */
   hideWhenEmpty?: boolean;
 }) {
-  const cover = useLocalCover(song?.filepath);
+  const cover = useLocalCover(
+    song?.filepath,
+    song ? { name: song.title, artist: song.artist, album: "album" in song ? song.album : "" } : undefined
+  );
   const title = song?.title ?? "";
 
   // 加载中不闪、确认没有才彻底不渲染

@@ -1041,13 +1041,19 @@ pub async fn resolve_track(
     source_id: String,
     track_id: String,
     preferred: Option<Quality>,
+    name: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_secs: Option<u64>,
+    cover_url: Option<String>,
 ) -> Result<RemoteSong, String> {
     let pref = preferred.unwrap_or_else(|| {
         Quality::parse(&state.get_str("downloadQuality", "lossless")).unwrap_or(Quality::Lossless)
     });
     let creds = state.credentials.all();
+    let hint = download::TrackHint { name, artist, album, duration_secs, cover_url };
     tauri::async_runtime::spawn_blocking(move || {
-        download::resolve_track_with(&source_id, &track_id, pref, &creds)
+        download::resolve_track_with_hint(&source_id, &track_id, pref, &creds, &hint)
     })
     .await
     .map_err(|e| format!("取曲目任务异常: {e}"))?
@@ -2232,4 +2238,195 @@ mod reorder_tests {
         let mut o = old.clone(); o.sort();
         assert_eq!(s, o);
     }
+}
+
+// ---------------------------------------------------------------- 自定义音源
+
+/// 自定义音源列表 + 当前启用 id（不含脚本原文）。
+#[tauri::command]
+pub fn sources_list() -> serde_json::Value {
+    crate::sources::state_json()
+}
+
+/// 本地导入：从磁盘读取 `.js` 原文，**复制内容**压缩存储；原文件路径只作展示。
+#[tauri::command]
+pub fn sources_import_file(path: String) -> Result<serde_json::Value, String> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+    let text = crate::sources::check_remote_script(&bytes)?;
+    crate::sources::import_script(&text, Some(path), None)
+}
+
+/// 在线导入：按 http/https 链接拉取脚本文本（9MB 上限），复制内容存储。
+#[tauri::command]
+pub async fn sources_import_url(url: String) -> Result<serde_json::Value, String> {
+    let url = url.trim().to_string();
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("只支持 http/https 链接".into());
+    }
+    let resp = tauri::async_runtime::spawn_blocking({
+        let url = url.clone();
+        move || {
+            let client = reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .map_err(|e| format!("创建网络客户端失败: {e}"))?;
+            client
+                .get(&url)
+                .send()
+                .map_err(|e| format!("下载脚本失败: {e}"))?
+                .bytes()
+                .map_err(|e| format!("读取响应失败: {e}"))
+        }
+    })
+    .await
+    .map_err(|e| format!("任务失败: {e}"))??;
+    let text = crate::sources::check_remote_script(&resp)?;
+    crate::sources::import_script(&text, None, Some(url))
+}
+
+/// 删除音源：**只删副本**，不碰用户原文件。返回新列表。
+#[tauri::command]
+pub fn sources_remove(ids: Vec<String>) -> serde_json::Value {
+    let list = crate::sources::remove(&ids);
+    serde_json::json!({ "apis": list, "activeId": crate::sources::active_id() })
+}
+
+/// 启用 / 停用音源（`id` 传空停用）。只改激活标记，脚本沙箱后续接入。
+#[tauri::command]
+pub fn sources_set_active(id: Option<String>) -> Result<serde_json::Value, String> {
+    let next = crate::sources::set_active(id)?;
+    Ok(serde_json::json!({ "activeId": next }))
+}
+
+// ---------------------------------------------------------------- 自定义音源运行层
+
+/// 启动音源时取：元信息 + 已解压脚本原文（前端沙箱 iframe 执行用）。
+#[tauri::command]
+pub fn sources_script(id: String) -> Option<serde_json::Value> {
+    crate::sources::script_for_runtime(&id)
+}
+
+/// 脚本 `lx.request` 的 Rust 端执行（避 CORS、统一 UA/超时）。
+#[tauri::command]
+pub async fn sources_http(url: String, opts: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let opts = opts.unwrap_or_else(|| serde_json::json!({}));
+    tauri::async_runtime::spawn_blocking(move || crate::sources::bridge::http_request(&url, &opts))
+        .await
+        .map_err(|e| format!("音源请求任务异常: {e}"))?
+}
+
+/// 脚本 `lx.utils.*` 的 Rust 端执行（md5/aes/rsa/random/inflate/deflate）。
+#[tauri::command]
+pub fn sources_crypto(op: String, args: Vec<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let arr = serde_json::Value::Array(args);
+    crate::sources::bridge::crypto_call(&op, &arr)
+}
+
+/// 沙箱 `inited` 后把声明（已白名单求交）推给后端；取链前据此判断能否处理。
+#[tauri::command]
+pub fn sources_set_declared(sources: serde_json::Value) {
+    crate::sources::runtime::set_declared(sources);
+}
+
+/// 取链前检查：当前启用音源能否处理该平台 + 返回给前端的请求所需信息。
+#[tauri::command]
+pub fn sources_runtime_status() -> serde_json::Value {
+    crate::sources::runtime::status_json()
+}
+
+/// 前端轮询：取走一个待执行的脚本取链请求（返回 `[slotId, reqJson]`；没有则 None）。
+/// 由 `sources-runtime.ts` 的 50ms 定时器调用。
+#[tauri::command]
+pub fn sources_bridge_poll() -> Option<(u64, String)> {
+    crate::sources::runtime::poll_request()
+}
+
+/// 前端回填脚本取链结果。`ok=false` 时 `json` 是错误消息。
+#[tauri::command]
+pub fn sources_bridge_respond(slot_id: u64, ok: bool, json: String) -> bool {
+    crate::sources::runtime::respond(slot_id, ok, json)
+}
+
+/// 清掉挂起请求（前端停用/切换音源时调）。
+#[tauri::command]
+pub fn sources_bridge_cancel() {
+    crate::sources::runtime::cancel_pending();
+}
+
+/// 自定义音源 `local` 源 · `lyric` 动作：脚本返回 `{lyric,...}`，这里转成 ParsedLyrics。
+/// 没启用音源 / 未声明 local·lyric / 脚本失败 → `Ok(None)`（调用方回退本地 .lrc）。
+#[tauri::command]
+pub async fn sources_local_lyric(
+    name: String,
+    artist: String,
+    album: String,
+    path: String,
+) -> Result<Option<crate::lrc::ParsedLyrics>, String> {
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        let Some(res) = crate::sources::try_lyric(&name, &artist, &album, &path) else {
+            return None;
+        };
+        match res {
+            Ok(v) => {
+                let lyric = v.get("lyric").and_then(|x| x.as_str()).unwrap_or("");
+                if lyric.trim().is_empty() {
+                    return None;
+                }
+                Some(crate::lrc::parse_text(lyric))
+            }
+            Err(e) => {
+                crate::logger::log(&format!("[sources] local lyric 失败: {e}"));
+                None
+            }
+        }
+    });
+    handle.await.map_err(|e| format!("歌词任务异常: {e}"))
+}
+
+/// 自定义音源 `local` 源 · `pic` 动作：脚本返回封面 URL，这里代取成 data 可用的 CoverArt。
+/// 没启用 / 未声明 / 失败 → `Ok(None)`（调用方回退内嵌封面）。
+#[tauri::command]
+pub async fn sources_local_pic(
+    name: String,
+    artist: String,
+    album: String,
+    path: String,
+) -> Result<Option<CoverArt>, String> {
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        let Some(res) = crate::sources::try_pic(&name, &artist, &album, &path) else {
+            return None;
+        };
+        match res {
+            Ok(url) => match crate::download::tagging::fetch_remote_cover(&url, "") {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    crate::logger::log(&format!("[sources] local pic 抓取失败: {e}"));
+                    None
+                }
+            },
+            Err(e) => {
+                crate::logger::log(&format!("[sources] local pic 失败: {e}"));
+                None
+            }
+        }
+    });
+    handle.await.map_err(|e| format!("封面任务异常: {e}"))
+}
+
+/// updateAlert：脚本发来更新提示 → 按开关决定是否收下待展示。
+#[tauri::command]
+pub fn sources_alert_push(name: String, log: String, update_url: Option<String>) -> bool {
+    crate::sources::push_update_alert(&name, &log, update_url.as_deref())
+}
+
+/// 前端取走待展示的 updateAlert（只取一次）。
+#[tauri::command]
+pub fn sources_alert_take() -> Option<serde_json::Value> {
+    crate::sources::alert::take()
+}
+
+/// 设置某音源是否允许弹更新提示（设置页开关）。
+#[tauri::command]
+pub fn sources_set_allow_update_alert(id: String, allow: bool) -> bool {
+    crate::sources::set_allow_update_alert(&id, allow)
 }

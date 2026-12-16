@@ -15,6 +15,11 @@ export interface AccentTheme {
    * 其他主题不动这些令牌（保持原先的浅紫玻璃拟态）。
    */
   mono?: boolean;
+  /**
+   * 暗黑主题：为 true 时 `index.css` 里的 `[data-accent="night"]` 覆盖块
+   * 会把画布 / 玻璃 / 文字 / 边线 / 极光整套换成深色系（深灰黑 + 冷紫强调）。
+   */
+  dark?: boolean;
 }
 
 /**
@@ -118,6 +123,20 @@ export const ACCENTS: AccentTheme[] = [
     hueA: 38,
     hueB: 54,
     art: ["#F2DCA9", "#D8A845", "#8E5F12"],
+  },
+  {
+    // 暗黑（2026-12-16 新增）：深灰黑画布 + 冷紫强调。整套令牌覆盖在 index.css 的
+    // [data-accent="night"] 里；和 mono 一样「只换颜色，不动结构」。
+    key: "night",
+    name: "暗黑",
+    accent: "#8B7BFF",
+    deep: "#6A58E8",
+    soft: "rgba(139,123,255,0.16)",
+    glow: "rgba(139,123,255,0.45)",
+    hueA: 252,
+    hueB: 222,
+    art: ["#3A3F63", "#5B54B8", "#1C1E2E"],
+    dark: true,
   },
 ];
 

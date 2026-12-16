@@ -88,20 +88,139 @@ pub fn refresh(platform: &str, song: &RemoteSong, preferred: Quality) -> Result<
 ///
 /// 走 adapter 的 `resolve_track`，**不新开下载入口** —— 拿到的
 /// `RemoteSong` 直接交给 `download_enqueue`。
+/// 前端可带的曲目元信息（搜索结果里已有），供「没有内置取链」的平台（酷我/咪咕）走脚本时使用。
+#[derive(Debug, Clone, Default)]
+pub struct TrackHint {
+    pub name: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub duration_secs: Option<u64>,
+    pub cover_url: Option<String>,
+}
+
 pub fn resolve_track_with(
     source_id: &str,
     track_id: &str,
     preferred: Quality,
     creds: &[crate::download::credential::PlatformCredential],
 ) -> Result<RemoteSong, String> {
-    let client = http::client().map_err(|e| e.message())?;
+    resolve_track_with_hint(source_id, track_id, preferred, creds, &TrackHint::default())
+}
+
+/// 带提示的版本：`hint` 里的名字优先（结果来自搜索，准确且不用再请求一次详情）。
+pub fn resolve_track_with_hint(
+    source_id: &str,
+    track_id: &str,
+    preferred: Quality,
+    creds: &[crate::download::credential::PlatformCredential],
+    hint: &TrackHint,
+) -> Result<RemoteSong, String> {
     let chain = types::normalize_chain(&[preferred]);
+
+    // 🔴 自定义音源优先（2026-12-16）：启用了音源脚本时，先让脚本取链。
+    //    拿到可用地址就返回（不依赖内置源）；脚本失败/未声明该平台 → 降级内置 adapter。
+    //    没启用 / 运行时未就绪 → 完全不碰，行为与之前一致。
+    let mut script_err: Option<String> = None;
+    if crate::sources::active_id().is_some() {
+        // hint 里名字/歌手/专辑都给了（来自搜索结果）就不必再请求一次内置详情
+        let hint_complete = hint.name.as_deref().map(|s| !s.is_empty()).unwrap_or(false);
+        let mut meta = if hint_complete {
+            (String::new(), String::new(), String::new(), 0, String::new())
+        } else {
+            sources_meta(source_id, track_id, creds)
+        };
+        // 搜索带来的元信息优先（酷我/咪咕没有内置详情接口，sources_meta 会拿空）
+        if let Some(n) = hint.name.clone() {
+            if !n.is_empty() {
+                meta.0 = n;
+            }
+        }
+        if let Some(a) = hint.artist.clone() {
+            if !a.is_empty() {
+                meta.1 = a;
+            }
+        }
+        if let Some(a) = hint.album.clone() {
+            if !a.is_empty() {
+                meta.2 = a;
+            }
+        }
+        if let Some(secs) = hint.duration_secs {
+            if secs > 0 {
+                meta.3 = secs.saturating_mul(1000);
+            }
+        }
+        if let Some(c) = hint.cover_url.clone() {
+            if !c.is_empty() {
+                meta.4 = c;
+            }
+        }
+        match crate::sources::try_resolve(
+            source_id,
+            track_id,
+            &meta.0,
+            &meta.1,
+            &meta.2,
+            preferred,
+        ) {
+            Some(Ok(streams)) if !streams.is_empty() => {
+                return Ok(types::RemoteSong {
+                    platform: source_id.to_string(),
+                    platform_name: adapters::platform_key_name(source_id),
+                    song_id: track_id.to_string(),
+                    name: meta.0,
+                    artist: meta.1,
+                    album: meta.2,
+                    duration: meta.3,
+                    streams,
+                    lyric_text: String::new(),
+                    cover_url: meta.4,
+                    downloadable: true,
+                    note: String::new(),
+                    requested_quality: Some(preferred),
+                    available_quality: None,
+                    source_ref: String::new(),
+                });
+            }
+            Some(Err(e)) => {
+                crate::logger::log(&format!("[sources] 脚本取链失败，降级内置源: {e}"));
+                script_err = Some(e);
+            }
+            _ => {}
+        }
+    }
+
+    let client = http::client().map_err(|e| e.message())?;
     let Some(adapter) = adapters::find_with(source_id, creds) else {
         return Err(format!("未知音源: {source_id}"));
     };
-    adapter
-        .resolve_track(&client, track_id, &chain)
-        .map_err(|e| e.message())
+    adapter.resolve_track(&client, track_id, &chain).map_err(|e| {
+        // 自定义音源启用时，脚本失败的原因才是用户真正关心的；
+        // 没有内置取链的平台（酷我/咪咕）把脚本错误挂上，避免只显示「未内置取链」。
+        let base = e.message();
+        match script_err {
+            Some(se) if crate::sources::active_id().is_some() => {
+                format!("{base}（自定义音源脚本也失败：{se}）")
+            }
+            _ => base,
+        }
+    })
+}
+
+/// 取内置 adapter 的曲目元信息（name/artist/album/duration/cover），给脚本的 musicInfo 用。
+/// 失败时退回最简形态（id 当名字）；不因元信息失败阻断脚本取链。
+fn sources_meta(
+    source_id: &str,
+    track_id: &str,
+    creds: &[crate::download::credential::PlatformCredential],
+) -> (String, String, String, u64, String) {
+    if let (Ok(client), Some(adapter)) = (http::client(), adapters::find_with(source_id, creds)) {
+        let chain = types::normalize_chain(&[Quality::Standard]);
+        if let Ok(song) = adapter.resolve_track(&client, track_id, &chain) {
+            return (song.name, song.artist, song.album, song.duration, song.cover_url);
+        }
+    }
+    (String::new(), String::new(), String::new(), 0, String::new())
 }
 
 /// 供测试 / 命令层做分发

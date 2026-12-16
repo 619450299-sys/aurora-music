@@ -395,6 +395,7 @@ impl MusicSourceAdapter for KugouAdapter {
                 quality: q,
                 ext: if q.is_lossless() { "flac".into() } else { "mp3".into() },
                 referer: referer(),
+                ua: String::new(),
             }];
             remote.downloadable = true;
             remote.available_quality = Some(q);
@@ -473,6 +474,7 @@ impl MusicSourceAdapter for KugouAdapter {
             quality: q,
             ext: if q.is_lossless() { "flac".into() } else { "mp3".into() },
             referer: referer(),
+            ua: String::new(),
         }];
         remote.available_quality = Some(q);
         remote.downloadable = true;
@@ -501,6 +503,7 @@ impl MusicSourceAdapter for KugouAdapter {
                 quality: q,
                 ext: if q.is_lossless() { "flac".into() } else { "mp3".into() },
                 referer: referer(),
+                ua: String::new(),
             }]);
         }
         let info = self.share_page(cl, &song.song_id)?;
@@ -513,6 +516,7 @@ impl MusicSourceAdapter for KugouAdapter {
             quality: q,
             ext: if q.is_lossless() { "flac".into() } else { "mp3".into() },
             referer: referer(),
+            ua: String::new(),
         }])
     }
 

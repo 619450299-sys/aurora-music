@@ -7,6 +7,8 @@
 //! 新增一个平台 = 新建一个实现 + 在 `registry()` 里注册一行。
 
 pub mod kugou;
+pub mod kuwo;
+pub mod migu;
 pub mod netease;
 pub mod qqmusic;
 
@@ -134,6 +136,9 @@ pub fn registry_with(creds: &[crate::download::credential::PlatformCredential]) 
         Box::new(netease::NeteaseAdapter::new()),
         Box::new(kugou::KugouAdapter::new()),
         Box::new(qqmusic::QqMusicAdapter::default()),
+        // 2026-12-16：酷我 / 咪咕 只开放搜索入口，取链交给自定义音源脚本
+        Box::new(kuwo::KuwoAdapter::new()),
+        Box::new(migu::MiguAdapter::new()),
     ];
     for adapter in list.iter() {
         let key = adapter.key();
@@ -221,6 +226,8 @@ pub fn platform_key_name(key: &str) -> String {
         "netease" => "网易云音乐",
         "kugou" => "酷狗音乐",
         "qqmusic" => "QQ音乐",
+        "kuwo" => "酷我音乐",
+        "migu" => "咪咕音乐",
         "qishui" => "汽水音乐",
         other => other,
     }

@@ -210,10 +210,11 @@ pub fn run(
         ));
 
         let progress = ctx.on_progress;
-        let res = http::download_to_file(
+        let res = http::download_to_file_with_ua(
             client,
             &stream.url,
             &stream.referer,
+            &stream.ua,
             &tmp,
             |done, total| progress(done, total),
             &cancelled,
@@ -334,7 +335,7 @@ pub fn run(
 
     // ---------- 后处理：封面 → 标签 → 歌词
     let cover = if ctx.settings.embed_cover && !task.song.cover_url.is_empty() {
-        match tagging::fetch_remote_cover(&task.song.cover_url, &stream.referer) {
+        match tagging::fetch_remote_cover_with_ua(&task.song.cover_url, &stream.referer, &stream.ua) {
             Ok(c) => Some(c),
             Err(e) => {
                 (ctx.log)(&format!("封面获取失败（不影响音频）: {e}"));
@@ -406,6 +407,26 @@ pub fn refresh_streams(
     chain: &[Quality],
     creds: &[crate::download::credential::PlatformCredential],
 ) -> Vec<AudioStream> {
+    // 🔴 自定义音源优先（2026-12-16）：脚本地址过期（如 404）时优先问脚本要新地址；
+    //    与 resolve_track_with 同一口径。成功后不再回退内置 adapter。
+    if crate::sources::active_id().is_some() {
+        if let Some(preferred) = chain.first().copied() {
+            match crate::sources::try_resolve(
+                platform,
+                &song.song_id,
+                &song.name,
+                &song.artist,
+                &song.album,
+                preferred,
+            ) {
+                Some(Ok(streams)) if !streams.is_empty() => return streams,
+                Some(Err(e)) => {
+                    crate::logger::log(&format!("[sources] 刷新脚本取链失败，降级内置源: {e}"));
+                }
+                _ => {}
+            }
+        }
+    }
     let Some(adapter) = adapters::find_with(platform, creds) else {
         return Vec::new();
     };
@@ -428,6 +449,7 @@ mod tests {
             quality,
             ext: ext.into(),
             referer: String::new(),
+                ua: String::new(),
         }
     }
 

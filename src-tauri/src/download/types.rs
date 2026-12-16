@@ -120,6 +120,9 @@ pub struct AudioStream {
     pub ext: String,
     #[serde(default)]
     pub referer: String,
+    /// 自定义音源脚本返回的地址可能要求特定 UA（默认空 = 用全局 UA_PC）
+    #[serde(default)]
+    pub ua: String,
 }
 
 /// 解析后的远程曲目：adapter 的产物，也是任务创建时前端传来的载荷。

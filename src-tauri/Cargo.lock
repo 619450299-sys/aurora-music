@@ -275,15 +275,17 @@ dependencies = [
 
 [[package]]
 name = "aurora-music"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
  "cpal",
  "encoding_rs",
+ "flate2",
  "keyring",
  "lofty",
  "md-5",
+ "num-bigint",
  "percent-encoding",
  "realfft",
  "regex",
@@ -2589,6 +2591,16 @@ checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
 dependencies = [
  "memchr",
  "minimal-lexical",
+]
+
+[[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
 ]
 
 [[package]]

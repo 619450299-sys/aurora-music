@@ -1,6 +1,6 @@
 [package]
 name = "aurora-music"
-version = "2.2.0"
+version = "2.3.0"
 description = "Aurora Music — 本地音乐播放器（Tauri + Rust 后端）"
 authors = ["五年"]
 edition = "2021"
@@ -23,6 +23,8 @@ walkdir = "2"
 regex = "1"
 percent-encoding = "2"
 base64 = "0.22"
+flate2 = "1"
+num-bigint = "0.4"
 encoding_rs = "0.8"
 reqwest = { version = "0.12", default-features = false, features = [
     "blocking",

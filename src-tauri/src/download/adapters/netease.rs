@@ -336,6 +336,7 @@ impl NeteaseAdapter {
                     quality: Self::quality_of(br_kbps, ext),
                     ext: ext.to_string(),
                     referer: referer(),
+                ua: String::new(),
                 };
                 if !out.iter().any(|s| s.url == stream.url) {
                     out.push(stream);
@@ -354,6 +355,7 @@ impl NeteaseAdapter {
                     quality: Quality::Standard,
                     ext: "mp3".into(),
                     referer: referer(),
+                ua: String::new(),
                 });
             }
         }

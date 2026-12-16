@@ -165,6 +165,9 @@ pub struct DownloadTask {
     pub cover_embedded: bool,
     /// 本次是否续传
     pub resumed: bool,
+    /// 地址刷新次数（脚本返回的地址连续失效时，超过上限就终止，避免无限空转）
+    #[serde(default)]
+    pub refresh_count: u32,
     pub created_at: i64,
     pub updated_at: i64,
     /// 文件大小
@@ -193,6 +196,7 @@ impl DownloadTask {
             lrc_path: String::new(),
             cover_embedded: false,
             resumed: false,
+            refresh_count: 0,
             created_at: now,
             updated_at: now,
             size: 0,

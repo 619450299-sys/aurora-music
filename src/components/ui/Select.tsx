@@ -85,7 +85,7 @@ export function Select<T extends string>({
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             className={cn(
               "absolute left-0 right-0 top-[calc(100%+4px)] z-[130] overflow-hidden rounded-[12px]",
-              "border border-white/70 bg-[rgba(255,255,255,0.92)] p-1 backdrop-blur-xl",
+              "select-menu border border-white/70 bg-[rgba(255,255,255,0.92)] p-1 backdrop-blur-xl",
               "shadow-[0_24px_48px_-24px_rgba(30,32,80,0.55)]"
             )}
           >

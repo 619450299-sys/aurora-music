@@ -1117,7 +1117,7 @@ function SongHoverCard({
               left: Math.max(8, pos.x - 244),
               top: Math.max(8, Math.min(pos.y + 14, window.innerHeight - 132)),
             }}
-          className="pointer-events-none z-[140] w-[224px] rounded-[12px] border border-white/70 bg-[rgba(255,255,255,0.96)] p-2.5 shadow-[0_20px_40px_-20px_rgba(30,32,80,0.55)] backdrop-blur-xl"
+          className="queue-tip pointer-events-none z-[140] w-[224px] rounded-[12px] border border-white/70 bg-[rgba(255,255,255,0.96)] p-2.5 shadow-[0_20px_40px_-20px_rgba(30,32,80,0.55)] backdrop-blur-xl"
         >
           <p className="truncate text-[11.5px] font-semibold text-ink">{song.title}</p>
           <dl className="mt-1.5 space-y-[3px] text-[10px] leading-snug">

@@ -1,6 +1,6 @@
 import appIcon from "@/assets/app-icon.png";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, Cloud, Code2, ExternalLink, FolderOpen, Info, Keyboard, Palette, RefreshCw, Speaker, Subtitles, Type, Volume2 } from "lucide-react";
+import { Boxes, ChevronDown, Cloud, Code2, ExternalLink, FolderOpen, Info, Keyboard, Palette, RefreshCw, Speaker, Subtitles, Type, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import {
@@ -17,6 +17,7 @@ import { AccountPanel } from "./AccountPanel";
 import { AudioOutputCard } from "./AudioOutputCard";
 import { BootSoundImport } from "./BootSoundImport";
 import { SnifferRulesPanel } from "./SnifferRulesPanel";
+import { SourcesPanel } from "./SourcesPanel";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { Switch } from "./ui/Switch";
@@ -31,7 +32,7 @@ interface Props {
   anchor?: HTMLElement | null;
 }
 
-type Tab = "appearance" | "audio" | "account" | "rules" | "lyrics" | "about";
+type Tab = "appearance" | "audio" | "account" | "rules" | "sources" | "lyrics" | "about";
 
 /** 配色方案。色值在 LyricsWindow 的 lyricPalette() 里统一定义，这里只放文案。 */
 const SCHEMES: { key: string; name: string; desc: string; swatch: string }[] = [
@@ -199,6 +200,7 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             ["audio", "音频输出", <Speaker size={13} key="a" />],
             ["lyrics", "桌面歌词", <Subtitles size={13} key="s" />],
             ["account", "音源账号", <Cloud size={13} key="c" />],
+            ["sources", "音源脚本", <Boxes size={13} key="b" />],
             ["rules", "嗅探检测", <Code2 size={13} key="r" />],
             ["about", "关于", <Info size={13} key="i" />],
           ] as [Tab, string, JSX.Element][]
@@ -207,7 +209,7 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
             key={key}
             onClick={() => setTab(key)}
             className={cn(
-              "flex flex-1 items-center justify-center gap-1.5 rounded-[11px] py-2 text-[12px] font-semibold transition-all duration-200",
+              "flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[11px] px-1.5 py-2 text-[11.5px] font-semibold transition-all duration-200",
               tab === key ? "bg-white text-ink shadow-[0_6px_16px_-10px_rgba(30,32,80,0.6)]" : "text-ink-3 hover:text-ink-2"
             )}
           >
@@ -240,6 +242,8 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
 
       {tab === "rules" && <SnifferRulesPanel />}
 
+      {tab === "sources" && <SourcesPanel />}
+
       {tab === "appearance" && (
         /*
           排列顺序（用户 2026-12-12 指定）：
@@ -254,9 +258,9 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
           {/* ① 主题色 */}
           <div>
             <p className="mb-2 text-[11.5px] font-semibold text-ink-2">主题色</p>
-            {/* 8 个主题用 4 列排（2 行 × 4，顺序 2026-12-15 用户指定）：
-                梦幻紫 雾蓝 翡翠绿 黑白灰 / 烈焰红 暖纸 深海蓝 尊贵金 */}
-            <div className="grid grid-cols-4 gap-2">
+            {/* 9 个主题用 3 列排（3 行 × 3，2026-12-16 用户指定并新增「暗黑」）：
+                梦幻紫 雾蓝 翡翠绿 / 黑白灰 烈焰红 暖纸 / 深海蓝 尊贵金 暗黑 */}
+            <div className="grid grid-cols-3 gap-2">
               {ACCENTS.map((a) => (
                 <button
                   key={a.key}

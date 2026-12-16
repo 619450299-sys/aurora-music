@@ -28,6 +28,7 @@ import { useSettings } from "@/store/settings";
 import { toast } from "@/store/toast";
 import { lockedAudioHint, lockedAudioPlatform } from "@/lib/utils";
 import { LyricBridge } from "@/components/LyricBridge";
+import { bootSourcesRuntime } from "@/lib/sources-runtime";
 
 export default function App() {
   const init = useApp((s) => s.init);
@@ -121,6 +122,8 @@ export default function App() {
     // 听歌成就：独立加载（失败也只是按全新用户处理，不影响启动）
     void useAchievements.getState().hydrate();
     void init();
+    // 自定义音源运行时：启动当前启用的脚本（沙箱 iframe）+ 桥轮询
+    void bootSourcesRuntime().catch((e) => console.warn("[sources] 启动失败", e));
     // 把"独占开关"的持久化状态同步给后端，并**持续订阅**后续变化。
     //
     // 后端 `want_exclusive` 是内存标志，进程重启后归 false；

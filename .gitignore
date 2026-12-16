@@ -44,3 +44,7 @@ sniffer-rules.json.sig
 
 # 版本一致性检查的构建标记（本机状态，不该提交）
 src-tauri/.version-stamp
+
+# 本地调试音源脚本（私有，绝不入库）
+debug-source.js
+test-source-*.js

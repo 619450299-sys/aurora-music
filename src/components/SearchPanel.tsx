@@ -199,7 +199,7 @@ export function SearchPanel({ preferred, onDownload }: Props) {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.15 }}
-              className="absolute left-0 right-0 top-[calc(100%+4px)] z-[135] overflow-hidden rounded-[12px] border border-white/70 bg-[rgba(255,255,255,0.95)] p-1 backdrop-blur-xl shadow-[0_22px_44px_-24px_rgba(30,32,80,0.55)]"
+              className="search-history-menu absolute left-0 right-0 top-[calc(100%+4px)] z-[135] overflow-hidden rounded-[12px] border border-white/70 bg-[rgba(255,255,255,0.95)] p-1 backdrop-blur-xl shadow-[0_22px_44px_-24px_rgba(30,32,80,0.55)]"
             >
               <div className="flex items-center px-2 pb-1 pt-1">
                 <span className="text-[9.5px] font-semibold tracking-wide text-ink-3">
@@ -220,7 +220,7 @@ export function SearchPanel({ preferred, onDownload }: Props) {
               {history.map((h) => (
                 <div
                   key={h}
-                  className="group/h flex cursor-pointer items-center gap-2 rounded-[8px] px-2 py-[6px] text-[11.5px] font-medium text-ink-2 transition-colors hover:bg-white/80 hover:text-ink"
+                  className="search-history-item group/h flex cursor-pointer items-center gap-2 rounded-[8px] px-2 py-[6px] text-[11.5px] font-medium text-ink-2 transition-colors hover:bg-white/80 hover:text-ink"
                   onMouseDown={(e) => {
                     e.preventDefault();
                     setQuery(h);
@@ -506,6 +506,9 @@ function unavailableReason(r: SearchResult): string {
   if (r.sourceId === "kugou")
     return "酷狗该曲目需付费/VIP（未登录只能下免费曲目，登录后见设置 → 音源账号）";
   if (r.sourceId === "netease") return "网易云该曲目需要会员或已下架";
+  // 2026-12-16：酷我 / 咪咕只开放搜索入口，取链走自定义音源
+  if (r.sourceId === "kuwo") return "酷我需启用支持它的自定义音源（设置 → 音源脚本）";
+  if (r.sourceId === "migu") return "咪咕需启用支持它的自定义音源（设置 → 音源脚本）";
   return "该音源没有提供可下载的音频";
 }
 

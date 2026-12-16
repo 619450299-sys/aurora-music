@@ -582,8 +582,31 @@ impl DownloadManager {
                     return;
                 }
                 Outcome::Refresh { reason } => {
+                    // 🔴 地址连续失败的上限（2026-12-16 用户拍板：最多刷新 5 次后终止）。
+                    // 自定义音源脚本有时一直返回同一个已失效地址，刷新只会空转；
+                    // 超过 5 次直接失败并说明原因，避免队列卡死。
+                    const MAX_REFRESH: u32 = 5;
+                    let refresh_n = {
+                        let table = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+                        table.get(id).map(|t| t.refresh_count).unwrap_or(0)
+                    };
+                    if refresh_n >= MAX_REFRESH {
+                        let msg = format!("地址连续失效（刷新 {} 次仍未拿到可用地址），已终止", refresh_n);
+                        let mut table = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+                        table.update(id, |t| {
+                            t.message = msg.clone();
+                            t.error = Some(msg.clone());
+                            t.speed = 0.0;
+                        });
+                        drop(table);
+                        self.finish_failed(id, msg);
+                        return;
+                    }
                     let mut table = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
-                    table.update(id, |t| t.message = format!("{reason}，正在刷新地址…"));
+                    table.update(id, |t| {
+                        t.refresh_count += 1;
+                        t.message = format!("{reason}，正在刷新地址…");
+                    });
                     if !table.set_state(id, TaskState::Preprocess) {
                         // Preprocess 只能从 Queued 来，这里强行回 Queued 再进
                         let _ = table.set_state(id, TaskState::Queued);

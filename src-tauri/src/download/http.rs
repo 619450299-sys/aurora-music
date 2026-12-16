@@ -36,6 +36,15 @@ pub fn ua_pc() -> String {
     }
 }
 
+/// 下载/抓取用的 UA：传了 stream.ua 就用它（自定义音源脚本可指定），否则走全局 UA_PC。
+pub fn effective_ua(custom: &str) -> String {
+    if custom.trim().is_empty() {
+        UA_PC.to_string()
+    } else {
+        custom.to_string()
+    }
+}
+
 /// 从规则读移动端 UA
 pub fn ua_mobile() -> String {
     let v = crate::download::rules::with_rules(|r| {
@@ -126,9 +135,21 @@ pub fn download_to_file(
     mut on_progress: impl FnMut(u64, u64),
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<TransferOutcome, NetError> {
+    download_to_file_with_ua(client, url, referer, "", tmp_path, on_progress, cancelled)
+}
+
+pub fn download_to_file_with_ua(
+    client: &Client,
+    url: &str,
+    referer: &str,
+    ua: &str,
+    tmp_path: &Path,
+    mut on_progress: impl FnMut(u64, u64),
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<TransferOutcome, NetError> {
     let offset = std::fs::metadata(tmp_path).map(|m| m.len()).unwrap_or(0);
 
-    let mut req = client.get(url).header("User-Agent", UA_PC);
+    let mut req = client.get(url).header("User-Agent", effective_ua(ua));
     if !referer.is_empty() {
         req = req.header("Referer", referer);
     }
@@ -217,7 +238,17 @@ pub fn fetch_bytes(
     referer: &str,
     max_bytes: usize,
 ) -> Result<Vec<u8>, NetError> {
-    let mut req = client.get(url);
+    fetch_bytes_with_ua(client, url, referer, "", max_bytes)
+}
+
+pub fn fetch_bytes_with_ua(
+    client: &Client,
+    url: &str,
+    referer: &str,
+    ua: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, NetError> {
+    let mut req = client.get(url).header("User-Agent", effective_ua(ua));
     if !referer.is_empty() {
         req = req.header("Referer", referer);
     }
@@ -244,6 +275,17 @@ pub fn fetch_text(client: &Client, url: &str, referer: &str) -> Result<String, N
 
 pub fn fetch_json(client: &Client, url: &str, referer: &str) -> Result<serde_json::Value, NetError> {
     let bytes = fetch_bytes(client, url, referer, 8 * 1024 * 1024)?;
+    serde_json::from_slice(&bytes).map_err(|e| NetError::Transient(format!("JSON 解析失败: {e}")))
+}
+
+/// 带自定义 UA 的 JSON 拉取（咪咕等移动端接口需要 iPhone UA）
+pub fn fetch_json_with_ua(
+    client: &Client,
+    url: &str,
+    referer: &str,
+    ua: &str,
+) -> Result<serde_json::Value, NetError> {
+    let bytes = fetch_bytes_with_ua(client, url, referer, ua, 8 * 1024 * 1024)?;
     serde_json::from_slice(&bytes).map_err(|e| NetError::Transient(format!("JSON 解析失败: {e}")))
 }
 

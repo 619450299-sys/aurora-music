@@ -746,3 +746,159 @@ input[type="range"].slider:active::-webkit-slider-thumb {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ================================================================== 暗黑主题（night）
+   2026-12-16 新增。思路与 mono 一致：**只覆盖颜色令牌和写死的浅色表面，不动布局/圆角/动画**。
+   深灰黑画布 + 冷紫强调；白色玻璃层全部改为半透明深色玻璃，文字/边线整体反相。
+   注意：组件里大量 bg-white/xx / border-white/xx 是 Tailwind 写死的浅色，不能逐个改，
+   所以这里用 [data-accent="night"] 作用域把这几个常用浅色类做成「同结构的深色版」。 */
+[data-accent="night"] {
+  color-scheme: dark;
+  --canvas: #14151c;
+  --panel: #1b1d29;
+  --glass: rgba(28, 30, 42, 0.72);
+  --glass-strong: rgba(34, 37, 52, 0.88);
+  --glass-line: rgba(255, 255, 255, 0.10);
+  --line: rgba(180, 190, 255, 0.18);
+  --line-strong: rgba(180, 190, 255, 0.32);
+
+  --ink: #eceef8;
+  --ink-2: #b4b8cc;
+  --ink-3: #7e839a;
+
+  --accent-2: #a89bff;
+  --lyric-sung: #cfc8ff;
+  --lyric-base: rgba(180, 184, 204, 0.45);
+}
+[data-accent="night"] .aurora-canvas {
+  background:
+    radial-gradient(80% 55% at 12% -8%, #2a2c45 0%, rgba(42, 44, 69, 0) 55%),
+    radial-gradient(70% 60% at 92% 4%, #232952 0%, rgba(35, 41, 82, 0) 50%),
+    radial-gradient(90% 60% at 46% 104%, #1a1c33 0%, rgba(26, 28, 51, 0) 62%),
+    linear-gradient(162deg, #1b1c27 0%, #171821 42%, #101118 100%);
+}
+[data-accent="night"] .glass {
+  background: linear-gradient(158deg, rgba(36, 39, 58, 0.86) 0%, rgba(28, 30, 44, 0.74) 52%, rgba(30, 33, 48, 0.8) 100%);
+  border-color: var(--glass-line);
+  box-shadow:
+    0 28px 60px -34px rgba(0, 0, 0, 0.85),
+    0 2px 10px -6px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+[data-accent="night"] .glass-soft {
+  background: linear-gradient(160deg, rgba(40, 43, 62, 0.66) 0%, rgba(28, 30, 44, 0.5) 100%);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+[data-accent="night"] .glass-deep {
+  background: linear-gradient(150deg, #23253a 0%, #1b1d2d 52%, #151622 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 30px 70px -38px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+[data-accent="night"] .icon-btn[data-active="true"] {
+  box-shadow: 0 8px 18px -12px rgba(0, 0, 0, 0.8);
+}
+[data-accent="night"] .scroll-thin::-webkit-scrollbar-thumb,
+[data-accent="night"] .dialog-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  background-clip: padding-box;
+}
+[data-accent="night"] .scroll-thin::-webkit-scrollbar-thumb:hover,
+[data-accent="night"] .dialog-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+  background-clip: padding-box;
+}
+[data-accent="night"] input[type="range"].slider::-webkit-slider-runnable-track {
+  background: var(--range-track, rgba(255, 255, 255, 0.14));
+}
+[data-accent="night"] input[type="range"].slider::-webkit-slider-thumb {
+  box-shadow: 0 3px 8px -2px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+[data-accent="night"] .pill {
+  background: rgba(40, 43, 62, 0.6);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+/* 组件里写死的浅色 Tailwind 类 → 暗黑版（同结构换色）。
+   Tailwind 的 bg-white/xx 编译输出到 utilities 层，这里 !important 覆盖最稳。
+   只覆盖「表面类」；文字色已走 --ink 令牌（text-ink / text-ink-2 / text-ink-3），
+   但仍有部分写死 #B71F35/#11A67F 这类语义色——保留（红/绿在深色下仍可读，且颜色更深会糊）。 */
+[data-accent="night"] .bg-white,
+[data-accent="night"] .bg-white\/80 { background-color: rgba(42, 45, 64, 0.92) !important; }
+[data-accent="night"] .bg-white\/70,
+[data-accent="night"] .bg-white\/65 { background-color: rgba(40, 43, 62, 0.82) !important; }
+[data-accent="night"] .bg-white\/60,
+[data-accent="night"] .bg-white\/55,
+[data-accent="night"] .bg-white\/50 { background-color: rgba(38, 41, 58, 0.72) !important; }
+[data-accent="night"] .bg-white\/45,
+[data-accent="night"] .bg-white\/40,
+[data-accent="night"] .bg-white\/35 { background-color: rgba(34, 37, 54, 0.58) !important; }
+[data-accent="night"] .bg-white\/30,
+[data-accent="night"] .bg-white\/25,
+[data-accent="night"] .bg-white\/20 { background-color: rgba(30, 33, 48, 0.45) !important; }
+[data-accent="night"] .hover\:bg-white\/80:hover,
+[data-accent="night"] .hover\:bg-white\/65:hover,
+[data-accent="night"] .hover\:bg-white\/60:hover { background-color: rgba(48, 52, 74, 0.85) !important; }
+[data-accent="night"] .hover\:bg-white\/55:hover,
+[data-accent="night"] .hover\:bg-white\/40:hover { background-color: rgba(42, 45, 64, 0.65) !important; }
+[data-accent="night"] .border-white,
+[data-accent="night"] .border-white\/80,
+[data-accent="night"] .border-white\/70,
+[data-accent="night"] .border-white\/60,
+[data-accent="night"] .border-white\/55,
+[data-accent="night"] .border-white\/50 { border-color: rgba(255, 255, 255, 0.10) !important; }
+[data-accent="night"] .ring-white\/80,
+[data-accent="night"] .ring-white\/60 { --tw-ring-color: rgba(255, 255, 255, 0.12) !important; }
+[data-accent="night"] .divide-white\/40 > :not([hidden]) ~ :not([hidden]) { border-color: rgba(255, 255, 255, 0.1); }
+
+/* 暗黑主题：顶部标题栏区域压暗。
+   顶部是整页 aurora-canvas 的一部分（没有独立背景），之前露出的是画布顶部的
+   浅色径向光（#2a2c45… 偏亮）。这里画一层从深到透明的顶部遮罩，**只作用在 night**，
+   其他主题不受影响（选择器限定 [data-accent="night"]）。 */
+[data-accent="night"] .aurora-canvas::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 52px;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(8, 9, 14, 0.92) 0%,
+    rgba(10, 11, 17, 0.78) 38%,
+    rgba(10, 11, 17, 0.4) 72%,
+    rgba(10, 11, 17, 0) 100%
+  );
+}
+/* 顶部遮罩之上保持可读：标题栏自身不设背景，文字/徽标本来就亮色。
+   把状态胶囊（歌单数）也压暗一档，避免在深色顶栏上显得突兀。 */
+[data-accent="night"] [data-titlebar] .bg-white\/55 {
+  background-color: rgba(34, 37, 54, 0.55) !important;
+}
+
+/* 暗黑主题：搜索结果「最近搜索」下拉菜单（SearchPanel）。
+   之前写死 bg rgba(255,255,255,.95) 的浅色块，深色下很刺眼 → night 下改成深色玻璃。
+   选择器带类名限定，其他主题不受影响。 */
+[data-accent="night"] .search-history-menu {
+  background-color: rgba(30, 33, 48, 0.97) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 22px 44px -22px rgba(0, 0, 0, 0.85) !important;
+}
+[data-accent="night"] .search-history-item {
+  color: var(--ink-2) !important;
+}
+[data-accent="night"] .search-history-item:hover {
+  background-color: rgba(52, 56, 80, 0.85) !important;
+  color: var(--ink) !important;
+}
+/* 暗黑主题：其它写死浅色的浮层（Select 下拉 / 队列悬浮详情）也统一成深色玻璃 */
+[data-accent="night"] .select-menu,
+[data-accent="night"] .queue-tip {
+  background-color: rgba(30, 33, 48, 0.96) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 24px 48px -24px rgba(0, 0, 0, 0.85) !important;
+}

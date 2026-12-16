@@ -190,6 +190,26 @@ pub fn search_all_with(
     }
 
     dedupe(&mut results);
+    // 自定义音源：启用且声明了该平台时，把脚本声明的音质档并入结果的可用音质
+    // （否则搜索结果会按内置 adapter 的探测结果标「不可下载/仅 128k」，
+    //  而实际点下载会用脚本拿到无损 —— 这里让列表与实际能力一致）。
+    if crate::sources::active_id().is_some() {
+        for r in results.iter_mut() {
+            if let Some(qs) = crate::sources::declared_qualities_for(&r.source_id) {
+                let mut merged = r.available_qualities.clone();
+                for q in qs {
+                    if !merged.contains(&q) {
+                        merged.push(q);
+                    }
+                }
+                merged.sort_by_key(|q| q.rank());
+                r.available_qualities = merged;
+                r.qualities_probed = true;
+                let chain = fallback_chain_from(preferred);
+                r.apply_chain(&chain);
+            }
+        }
+    }
     rank(&mut results, &q, preferred);
 
     SearchResponse {

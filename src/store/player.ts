@@ -479,6 +479,16 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   },
 
   async reloadLyrics(song) {
+    // 自定义音源 local 源 · lyric 动作（优先于本地 .lrc；未启用/未声明/失败静默回落）
+    try {
+      const fromSrc = await api.sourcesLocalLyric(song.title || "", song.artist || "", song.album || "", song.filepath).catch(() => null);
+      if (fromSrc && fromSrc.lines.length > 0 && get().current()?.id === song.id) {
+        set({ lyrics: fromSrc.lines, lyricIndex: -1, lyricPath: `lx:${song.filepath}` });
+        return;
+      }
+    } catch {
+      // 日志在 Rust 侧已记；这里不打扰用户
+    }
     let path = song.lrcPath;
     if (!path) {
       path = (await api.findLyric(song.filepath).catch(() => null)) ?? "";

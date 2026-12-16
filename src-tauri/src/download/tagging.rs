@@ -140,8 +140,13 @@ fn sniff_bytes(b: &[u8]) -> String {
 /// 直接 `<img src="https://">` 会丢掉 Referer/UA（网易云 CDN 会 403），
 /// 也没法带 Cookie。取回来统一编码成 data: URL，前端不关心来源。
 pub fn fetch_remote_cover(url: &str, referer: &str) -> Result<CoverArt, String> {
+    fetch_remote_cover_with_ua(url, referer, "")
+}
+
+/// 带自定义 UA 的封面抓取（自定义音源脚本可指定 UA）
+pub fn fetch_remote_cover_with_ua(url: &str, referer: &str, ua: &str) -> Result<CoverArt, String> {
     let client = http::client().map_err(|e| e.message())?;
-    let bytes = http::fetch_bytes(&client, url, referer, MAX_COVER_BYTES)
+    let bytes = http::fetch_bytes_with_ua(&client, url, referer, ua, MAX_COVER_BYTES)
         .map_err(|e| e.message())?;
     if bytes.is_empty() {
         return Err("远程封面为空".into());
