@@ -14,6 +14,7 @@ import type {
   SearchResponse,
   Snapshot,
   SnifferRulesInfo,
+  Song,
   UserSourceInfo,
   UserSourceState,
   EndpointList,
@@ -263,6 +264,40 @@ export const api = {
   updateCheck: () => invoke<UpdateCheck>("update_check"),
   /** 当前软件版本号 */
   appVersion: () => invoke<string>("app_version"),
+  /** 软件内下载新版本安装包（只下载不安装） */
+  updateDownload: (url: string, fileName?: string, sha256?: string) =>
+    invoke<{ path: string; fileName: string; size: number; source?: string }>("update_download", { url, fileName, sha256 }),
+  /** 启动已下载的新版本安装程序（等价双击，非静默） */
+  updateInstall: (path: string) => invoke<void>("update_install", { path }),
+
+  // ---- 在线收听（边下边播 · 本地缓存）----
+  onlineAdd: (p: {
+    sourceId: string;
+    trackId: string;
+    title: string;
+    artist: string;
+    album: string;
+    coverUrl?: string;
+    durationSecs?: number;
+  }) =>
+    invoke<{ kind: "added" | "already" | "exists_local" | "failed"; message: string; song?: Song }>(
+      "online_add",
+      {
+        sourceId: p.sourceId,
+        trackId: p.trackId,
+        title: p.title,
+        artist: p.artist,
+        album: p.album,
+        coverUrl: p.coverUrl,
+        durationSecs: p.durationSecs,
+      }
+    ),
+  onlineClearCache: () => invoke<{ removed: number; removedSongs: number }>("online_clear_cache"),
+  onlineCacheStats: () => invoke<{ bytes: number; files: number; limit: number }>("online_cache_stats"),
+  onlineRemove: (songId: string) => invoke<Snapshot>("online_remove", { songId }),
+  /** 在线歌再次播放时补全封面/歌词（只对在线歌生效） */
+  onlineRepair: (songId: string) =>
+    invoke<{ ok: boolean; cover: boolean; lyric: boolean; lrcPath?: string }>("online_repair", { songId }),
 
   // ---- 网络导入（解析 → 入队 → 事件驱动进度）----
   resolveLink: (text: string) => invoke<RemoteSong>("resolve_link", { text }),

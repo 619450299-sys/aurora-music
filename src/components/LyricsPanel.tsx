@@ -1,4 +1,4 @@
-import { FileMusic, Music2, Subtitles, Type } from "lucide-react";
+import { FileMusic, Music2, Subtitles, Type, Info } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "@/lib/api";
@@ -46,6 +46,7 @@ export function LyricsPanel({ className }: { className?: string }) {
   const lyrics = usePlayer((s) => s.lyrics);
   const lyricIndex = usePlayer((s) => s.lyricIndex);
   const lyricPath = usePlayer((s) => s.lyricPath);
+  const lyricStatic = usePlayer((s) => s.lyricStatic);
   const seek = usePlayer((s) => s.seek);
   const playing = usePlayer((s) => s.playing);
   const attachLyric = useApp((s) => s.attachLyric);
@@ -318,6 +319,23 @@ export function LyricsPanel({ className }: { className?: string }) {
               <p className="text-[12.5px] font-medium text-ink-3">播放一首歌后这里会显示滚动歌词</p>
             )}
           </div>
+        ) : lyricStatic ? (
+          /* 纯文本歌词（无时间标签）：静态展示，不逐行高亮/不滚动，不可点击跳转 */
+          <div className="flex flex-col gap-1.5 pb-6">
+            <div className="mb-1 flex items-start gap-1.5 rounded-[10px] bg-white/35 px-2 py-1.5 text-[10px] leading-relaxed text-ink-3">
+              <Info size={11} className="mt-[1px] shrink-0" />
+              该歌只提供纯文本歌词（没有时间轴），仅作静态展示，无法逐行高亮
+            </div>
+            {lyrics.map((line, i) => (
+              <p
+                key={i}
+                className="max-w-full whitespace-pre-wrap rounded-[10px] px-2 py-1 text-ink-2"
+                style={{ fontSize: `${fs.normal}px`, lineHeight: 1.7 }}
+              >
+                {line.text || "♪"}
+              </p>
+            ))}
+          </div>
         ) : (
           <div
             ref={listInnerRef}
@@ -402,7 +420,7 @@ export function LyricsPanel({ className }: { className?: string }) {
         {lyrics.length > 0 ? (
           <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-ink-3">
             <span className="h-1 w-1 rounded-full bg-accent" />
-            点击任意一行可跳转到该句
+            {lyricStatic ? "纯文本歌词（无时间轴）" : "点击任意一行可跳转到该句"}
           </div>
         ) : (
           <span />

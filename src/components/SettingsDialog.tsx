@@ -1,6 +1,6 @@
 import appIcon from "@/assets/app-icon.png";
 import { AnimatePresence, motion } from "framer-motion";
-import { Boxes, ChevronDown, Cloud, Code2, ExternalLink, FolderOpen, Info, Keyboard, Palette, RefreshCw, Speaker, Subtitles, Type, Volume2 } from "lucide-react";
+import { Boxes, ChevronDown, Cloud, Code2, Download, ExternalLink, FolderOpen, Info, Keyboard, Loader2, Palette, Rocket, RefreshCw, Speaker, Subtitles, Trash2, Type, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import {
@@ -17,6 +17,7 @@ import { AccountPanel } from "./AccountPanel";
 import { AudioOutputCard } from "./AudioOutputCard";
 import { BootSoundImport } from "./BootSoundImport";
 import { SnifferRulesPanel } from "./SnifferRulesPanel";
+import { getCachedUpdate, onCachedUpdate, startUpdateDownload, startUpdateInstall, useUpdateDlState } from "./UpdateNotice";
 import { SourcesPanel } from "./SourcesPanel";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
@@ -108,14 +109,42 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
   // 关于页：真实版本号（唯一来源 = Cargo.toml）+ 手动检查更新
   const [aboutVersion, setAboutVersion] = useState("");
   const [checkState, setCheckState] = useState<
-    { kind: "idle" } | { kind: "busy" } | { kind: "text"; msg: string; url?: string }
+    | { kind: "idle" }
+    | { kind: "busy" }
+    | { kind: "text"; msg: string; url?: string; setupUrl?: string; setupSha256?: string }
   >({ kind: "idle" });
+  const aboutDl = useUpdateDlState();
+  const downloadUpdate = useCallback((url: string, sha256?: string) => {
+    void startUpdateDownload(url, undefined, sha256);
+  }, []);
+  const [aboutInstallMsg, setAboutInstallMsg] = useState<string | null>(null);
 
   useEffect(() => {
     void api
       .appVersion()
       .then(setAboutVersion)
       .catch(() => {});
+  }, []);
+
+  // 标题栏已收到「有新版本」事件时，关于页直接同步显示，不必再点「检查更新」
+  useEffect(() => {
+    const apply = () => {
+      const c = getCachedUpdate();
+      if (!c || c.check !== "update") return;
+      setCheckState((prev) =>
+        prev.kind === "idle"
+          ? {
+              kind: "text",
+              msg: `发现新版本 ${c.latest}（当前 ${c.current}）`,
+              url: c.url,
+              setupUrl: c.setupUrl,
+              setupSha256: c.setupSha256,
+            }
+          : prev
+      );
+    };
+    apply();
+    return onCachedUpdate(apply);
   }, []);
 
   /** 手动检查更新。只查不装 —— 有新版就开浏览器，由用户决定。 */
@@ -128,6 +157,8 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
           kind: "text",
           msg: `发现新版本 ${r.latest}（当前 ${r.current}）`,
           url: r.url,
+          setupUrl: r.setupUrl,
+          setupSha256: r.setupSha256,
         });
       } else if (r.check === "up-to-date") {
         setCheckState({ kind: "text", msg: "已是最新版本" });
@@ -568,8 +599,8 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
           {/* 检查更新：只查不装，有新版开浏览器。启动时后端也会自动查一次，
               查到会在标题栏显示一个小圆点（不打扰）。 */}
           <div className="rounded-inner border border-white/60 bg-white/40 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
                 <p className="text-[11.5px] font-semibold text-ink-2">版本更新</p>
                 <p className="mt-0.5 text-[10px] leading-relaxed text-ink-3">
                   {checkState.kind === "busy"
@@ -578,29 +609,118 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
                       ? checkState.msg
                       : "从 GitHub 检查是否有新版本，不会自动安装。"}
                 </p>
-              </div>
-              <div className="flex shrink-0 gap-1.5">
-                {checkState.kind === "text" && checkState.url && (
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      void api.openExternal(checkState.url!).catch(() => {});
-                    }}
-                  >
-                    <ExternalLink size={12} /> 打开下载页
-                  </Button>
+                {aboutDl.state === "downloading" && (
+                  <div className="mt-1.5">
+                    <p className="text-[9.5px] leading-relaxed text-ink-3">
+                      正在下载新版本安装包…{aboutDl.total > 0 ? ` ${aboutDl.percent}%` : ""}
+                    </p>
+                    <div className="mt-1 h-[5px] w-full overflow-hidden rounded-full bg-black/10">
+                      <div
+                        className="h-full rounded-full bg-accent transition-[width] duration-200"
+                        style={{ width: aboutDl.total > 0 ? `${Math.min(100, aboutDl.percent)}%` : "35%" }}
+                      />
+                    </div>
+                  </div>
                 )}
+                {aboutDl.state === "done" && (
+                  <p className="mt-0.5 break-all text-[9.5px] leading-relaxed text-[#0F7A5F]">
+                    已下载到本地：{aboutDl.path}
+                  </p>
+                )}
+                {aboutDl.state === "error" && (
+                  <p className="mt-0.5 text-[9.5px] leading-relaxed text-[#B71F35]">下载失败：{aboutDl.msg}</p>
+                )}
+                {aboutInstallMsg && (
+                  <p className="mt-0.5 text-[9.5px] leading-relaxed text-ink-2">{aboutInstallMsg}</p>
+                )}
+              </div>
+              {/* 检查更新：一直放在右上角，不与下面的操作按钮抢行 */}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="shrink-0 whitespace-nowrap"
+                disabled={checkState.kind === "busy"}
+                onClick={runUpdateCheck}
+              >
+                <RefreshCw size={12} /> 检查更新
+              </Button>
+            </div>
+
+            {/* 操作按钮：按行排列（每行最多 2 个），不再挤成一排 */}
+            {checkState.kind === "text" && checkState.setupUrl && (
+              <div className="mt-2.5 space-y-1.5">
+                {aboutDl.state === "done" ? (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="soft"
+                      className="whitespace-nowrap"
+                      onClick={() => void api.revealPath(aboutDl.path).catch(() => {})}
+                    >
+                      <FolderOpen size={12} /> 打开所在文件夹
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="whitespace-nowrap"
+                      onClick={() => {
+                        void startUpdateInstall(aboutDl.path).then((r) => {
+                          setAboutInstallMsg(
+                            r.ok
+                              ? "已启动安装程序，请按向导完成安装；安装完成后重新打开本软件即可。"
+                              : `启动安装程序失败：${r.msg}`
+                          );
+                        });
+                      }}
+                    >
+                      <Rocket size={12} /> 立即安装
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="soft"
+                      className="whitespace-nowrap"
+                      disabled={aboutDl.state === "downloading"}
+                      onClick={() => void downloadUpdate(checkState.setupUrl!, checkState.setupSha256)}
+                    >
+                      {aboutDl.state === "downloading" ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Download size={12} />
+                      )}
+                      {aboutDl.state === "downloading" ? "下载中…" : "软件内下载"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="whitespace-nowrap"
+                      onClick={() => {
+                        void api.openExternal(checkState.url!).catch(() => {});
+                      }}
+                    >
+                      <ExternalLink size={12} /> 打开下载页
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+            {checkState.kind === "text" && !checkState.setupUrl && checkState.url && (
+              <div className="mt-2.5">
                 <Button
                   size="sm"
-                  variant="ghost"
-                  disabled={checkState.kind === "busy"}
-                  onClick={runUpdateCheck}
+                  className="whitespace-nowrap"
+                  onClick={() => {
+                    void api.openExternal(checkState.url!).catch(() => {});
+                  }}
                 >
-                  <RefreshCw size={12} /> 检查更新
+                  <ExternalLink size={12} /> 打开下载页
                 </Button>
               </div>
-            </div>
+            )}
           </div>
+
+          {/* 在线收听缓存 */}
+          <OnlineCacheCard />
 
           <div className="rounded-inner border border-white/60 bg-white/40 p-3">
             <div className="flex items-center justify-between">
@@ -732,5 +852,52 @@ export function SettingsDialog({ open, onClose, initialTab, anchor }: Props) {
         </div>
       </div>
     </Dialog>
+  );
+}
+
+
+/** 关于页「在线收听缓存」卡片：显示占用 + 清理按钮 */
+function OnlineCacheCard() {
+  const [stats, setStats] = useState<{ bytes: number; files: number; limit: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    void api
+      .onlineCacheStats()
+      .then(setStats)
+      .catch(() => setStats(null));
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const clear = async () => {
+    setBusy(true);
+    try {
+      const r = await api.onlineClearCache();
+      toast.success(`已清理在线缓存（${r.removed} 个文件，移除 ${r.removedSongs} 首在线歌）`);
+      const snap = await api.snapshot();
+      useApp.getState().applySnapshot(snap);
+      load();
+    } catch (e) {
+      toast.error(`清理失败：${e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const bytes = stats?.bytes ?? 0;
+  const mb = bytes <= 0 ? "0 MB" : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return (
+    <div className="rounded-inner border border-white/60 bg-white/40 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11.5px] font-semibold text-ink-2">在线收听缓存</p>
+          <p className="mt-0.5 text-[10px] leading-relaxed text-ink-3">
+            已用 {mb} · {stats?.files ?? 0} 个文件（上限 {stats ? Math.round(stats.limit / 1024 / 1024) : 1024} MB，超出自动淘汰最旧缓存）
+          </p>
+        </div>
+        <Button variant="glass" size="xs" className="shrink-0 whitespace-nowrap" disabled={busy} onClick={() => void clear()}>
+          {busy ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />} 清理在线缓存
+        </Button>
+      </div>
+    </div>
   );
 }

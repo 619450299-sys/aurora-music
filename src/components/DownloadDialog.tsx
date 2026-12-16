@@ -251,6 +251,41 @@ export function DownloadDialog({ open, onClose, anchor }: Props) {
     }
   };
 
+  /**
+   * 搜索结果 → 在线收听。
+   * 后端先预检（Range 拉前 64KB 看是不是音频）+ 缓存到本地，通过才入库；
+   * 失败时 toast 原因、不入列（不让"不能听的空壳"进列表）。
+   */
+  const listenFromSearch = async (r: SearchResult) => {
+    try {
+      const res = await api.onlineAdd({
+        sourceId: r.sourceId,
+        trackId: r.trackId,
+        title: r.title,
+        artist: r.artist,
+        album: r.album,
+        coverUrl: r.coverUrl,
+        durationSecs: r.durationSecs,
+      });
+      // 搜索页操作结果统一走屏幕中央提示（用户正在操作，底部 toast 容易被漏掉）
+      if (res.kind === "failed") {
+        toast.center.error(res.message || "该音源暂时不可用，未加入列表");
+        return;
+      }
+      const snap = await api.snapshot();
+      applySnapshot(snap);
+      if (res.kind === "exists_local") {
+        toast.center.info(`已有本地歌曲「${res.song?.title ?? r.title}」，直接播放本地版`);
+      } else if (res.kind === "already") {
+        toast.center.info(`「${res.song?.title ?? r.title}」已在歌曲列表`);
+      } else {
+        toast.center.success(`已加入歌曲列表：${res.song?.title ?? r.title}`);
+      }
+    } catch (e) {
+      toast.center.error(`在线收听失败：${e}`);
+    }
+  };
+
   const patchSettings = async (patch: Partial<DownloadSettings>) => {
     if (!settings) return;
     const next = { ...settings, ...patch };
@@ -373,6 +408,7 @@ export function DownloadDialog({ open, onClose, anchor }: Props) {
             <SearchPanel
               preferred={settings?.preferredQuality ?? "lossless"}
               onDownload={downloadFromSearch}
+              onListen={listenFromSearch}
             />
           </motion.div>
         ) : tab === "import" ? (

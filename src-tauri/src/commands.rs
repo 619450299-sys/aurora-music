@@ -56,6 +56,7 @@ fn make_song(state: &AppState, filepath: &str) -> Option<Song> {
         duration,
         lrc_path,
         added_at: now_ts(),
+        online: None,
     })
 }
 
@@ -330,12 +331,23 @@ pub async fn probe_durations(app: AppHandle) -> Snapshot {
 #[tauri::command]
 pub fn remove_songs(state: State<'_, AppState>, ids: Vec<String>) -> Snapshot {
     let set: std::collections::HashSet<String> = ids.into_iter().collect();
+    // 在线歌：移出音乐库时把它的缓存文件（音频 + 同名 .lrc）也删掉，不留孤儿文件；
+    // 本地歌：只移出索引，磁盘文件不动（原行为）。
+    let mut online_files: Vec<String> = Vec::new();
     state.write(|d| {
+        for s in d.songs.iter() {
+            if set.contains(&s.id) && s.online.is_some() && !s.filepath.is_empty() {
+                online_files.push(s.filepath.clone());
+            }
+        }
         d.songs.retain(|s| !set.contains(&s.id));
         for pl in &mut d.playlists {
             pl.song_ids.retain(|id| !set.contains(id));
         }
     });
+    for f in &online_files {
+        crate::online::remove_cache_files(f);
+    }
     state.save_library();
     state.snapshot()
 }
@@ -950,8 +962,24 @@ fn download_ingest_blocking(
     if !task.lrc_path.is_empty() {
         song.lrc_path = task.lrc_path.clone();
     }
-    state.write(|d| d.songs.push(song));
+    state.write(|d| d.songs.push(song.clone()));
     state.save_library();
+    // 下载完成 → 若存在同款在线歌（同 online key 或 同歌名+歌手），移除在线歌并删其缓存
+    // （用户下载了本地版/更高比特率版本后，在线歌不再需要）
+    if !task.song.platform.is_empty() && !task.song.song_id.is_empty() {
+        // 平台 key 映射回内部 sourceId（song.platform 就是 sourceId：netease/kugou/qqmusic/kuwo/migu）
+        let sid = task.song.platform.as_str();
+        let sid2 = match sid {
+            "wy" => "netease",
+            "kg" => "kugou",
+            "tx" => "qqmusic",
+            "kw" => "kuwo",
+            "mg" => "migu",
+            other => other,
+        };
+        crate::online::remove_online_after_download(state, sid2, &task.song.song_id);
+    }
+    crate::online::remove_online_after_download_by_meta(state, &song.title, &song.artist);
     let snap = state.snapshot();
     let _ = app.emit("library-changed", ());
     Ok(snap)
@@ -1457,6 +1485,298 @@ pub fn app_version() -> String {
     crate::download::updatecheck::CURRENT_VERSION.to_string()
 }
 
+/// 软件内下载新版本安装包（只下载、不安装、不重启；用户手动运行）。
+///
+/// - url 只允许 GitHub release 资产（https），防被当成任意下载器；
+/// - 落盘到 `<数据目录>/updates/`，文件名取 URL 最后一段（只保留安全字符）；
+/// - 支持断点续传（复用 `download_to_file_with_ua`）；
+/// - 返回最终文件路径（前端显示"已下载，点击打开所在文件夹"）。
+#[tauri::command]
+pub async fn update_download(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    file_name: Option<String>,
+    sha256: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if !url.starts_with("https://") {
+        return Err("只允许 https 链接".into());
+    }
+    // 仅允许本仓库 release 资产（防止被拼成任意下载）
+    if !url.contains("github.com/wunian-dev/aurora-music/releases/") {
+        return Err("只允许下载本项目的 Release 资产".into());
+    }
+    let data_dir = state.dir.clone();
+    let safe_name: String = file_name
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let name = if safe_name.is_empty() {
+        url.rsplit('/').next().unwrap_or("update.exe").to_string()
+    } else {
+        safe_name
+    };
+    let name = if name.to_ascii_lowercase().ends_with(".exe") { name } else { format!("{name}.exe") };
+
+    // 下载候选地址：GitHub 直链 + 国内镜像（gh-proxy 系列），逐个尝试直到下载成功且校验通过。
+    // 背景：国内直连 github.com/releases/download 常见超时/502（沙箱实测也是 502）。
+    let mut candidates: Vec<String> = vec![url.clone()];
+    for mirror in [
+        "https://gh-proxy.org/",
+        "https://ghproxy.net/",
+        "https://gh-fast.5201314.xyz/",
+    ] {
+        candidates.push(format!("{mirror}{url}"));
+    }
+    let expect_sha = sha256.unwrap_or_default().trim().to_ascii_lowercase();
+
+    let app_for_emit = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let dir = data_dir.join("updates");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建更新目录失败: {e}"))?;
+        let path = dir.join(&name);
+        let client = crate::download::http::client().map_err(|e| e.message())?;
+        // 进度事件节流：最多每 150ms 发一次 `update-download-progress`
+        let mut last_emit = std::time::Instant::now() - std::time::Duration::from_millis(200);
+        let mut last_err = String::new();
+        for (idx, cand) in candidates.iter().enumerate() {
+            let is_mirror = idx > 0;
+            crate::logger::log(&format!(
+                "[更新] 尝试下载源 {}: {}",
+                if is_mirror { "镜像" } else { "直链" },
+                cand
+            ));
+            // 换源时清掉上次的残片：镜像/直链的重定向不同，Range 续传可能接不上
+            let mut same_source_attempt = 0;
+            let mut skip_this = false;
+            while same_source_attempt < 3 && !skip_this {
+                same_source_attempt += 1;
+                if same_source_attempt == 1 && idx > 0 {
+                    let _ = std::fs::remove_file(&path);
+                }
+                match crate::download::http::download_to_file_with_ua(
+                    &client,
+                    cand,
+                    "https://github.com/",
+                    "",
+                    &path,
+                    |done, total| {
+                        if last_emit.elapsed().as_millis() >= 150 || (total > 0 && done >= total) {
+                            last_emit = std::time::Instant::now();
+                            use tauri::Emitter;
+                            let _ = app_for_emit.emit(
+                                "update-download-progress",
+                                serde_json::json!({ "done": done, "total": total, "percent": if total > 0 { (done as f64 / total as f64 * 100.0).round() } else { 0.0 } }),
+                            );
+                        }
+                    },
+                    || false,
+                ) {
+                    Ok(_) => {
+                        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                        // 至少要 >1MB 且是 PE（MZ 头），防止镜像返回 HTML/JSON 错误页
+                        if size < 1_000_000 || !looks_like_exe(&path) {
+                            last_err = format!("下载内容不是有效安装包（{size} bytes）");
+                            crate::logger::log(&format!("[更新] {last_err}，换下一个源"));
+                            skip_this = true;
+                            continue;
+                        }
+                        // SHA-256 校验（GitHub asset digest）。不匹配就删文件换下一个源。
+                        if !expect_sha.is_empty() {
+                            match sha256_file(&path) {
+                                Ok(actual) if actual.eq_ignore_ascii_case(&expect_sha) => {}
+                                Ok(actual) => {
+                                    last_err = format!(
+                                        "安装包校验失败（期望 {}… 实际 {}…），已丢弃",
+                                        &expect_sha[..expect_sha.len().min(12)],
+                                        &actual[..actual.len().min(12)]
+                                    );
+                                    crate::logger::log(&format!("[更新] {last_err}，换下一个源"));
+                                    let _ = std::fs::remove_file(&path);
+                                    skip_this = true;
+                                    continue;
+                                }
+                                Err(e) => {
+                                    last_err = format!("校验失败: {e}");
+                                    skip_this = true;
+                                    continue;
+                                }
+                            }
+                        }
+                        crate::logger::log(&format!(
+                            "[更新] 安装包已下载并校验通过: {} ({size} bytes, 来源={})",
+                            path.display(),
+                            if is_mirror { "镜像" } else { "直链" }
+                        ));
+                        return Ok(serde_json::json!({
+                            "path": path.to_string_lossy().to_string(),
+                            "fileName": name,
+                            "size": size,
+                            "source": if is_mirror { "mirror" } else { "github" },
+                        }));
+                    }
+                    Err(e) => {
+                        last_err = e.message();
+                        crate::logger::log(&format!(
+                            "[更新] 源{} 第 {same_source_attempt} 次失败: {last_err}",
+                            if is_mirror { "（镜像）" } else { "（直链）" }
+                        ));
+                    }
+                }
+            }
+        }
+        Err(format!("下载失败（直链与镜像均不可用）: {last_err}"))
+    })
+    .await
+    .map_err(|e| format!("更新下载任务异常: {e}"))?
+}
+
+/// 启动已下载的更新安装程序（等价于用户去资源管理器双击它）。
+/// 只允许启动 `<数据目录>/updates/` 下的 exe；不静默参数、不自动退出程序、不等待返回。
+#[tauri::command]
+pub fn update_install(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    if !p.is_file() {
+        return Err("安装包文件不存在，请重新下载".into());
+    }
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext != "exe" {
+        return Err("只能启动 .exe 安装包".into());
+    }
+    // 只允许 updates 目录（用规范化路径防 .. 穿越）
+    let updates_dir = state.dir.join("updates");
+    let canon_file = std::fs::canonicalize(p).map_err(|e| format!("定位安装包失败: {e}"))?;
+    let canon_dir = std::fs::canonicalize(&updates_dir).map_err(|e| format!("定位更新目录失败: {e}"))?;
+    if !canon_file.starts_with(&canon_dir) {
+        return Err("只允许启动更新目录下的安装包".into());
+    }
+    let win_path = canon_file.to_string_lossy().to_string();
+    crate::logger::log(&format!("[更新] 启动安装程序: {win_path}"));
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // shell 的 start 等价于双击；空标题参数避免路径被当成窗口标题
+        std::process::Command::new("cmd")
+            .raw_arg(format!("/C start \"\" \"{win_path}\""))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("启动安装程序失败: {e}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = win_path;
+        Err("仅支持 Windows".into())
+    }
+}
+
+/// 计算文件 SHA-256（hex 小写），用已有依赖 ring（不新增 crate）
+fn sha256_file(path: &std::path::Path) -> Result<String, String> {
+    use ring::digest::{Context, SHA256};
+    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut ctx = Context::new(&SHA256);
+    let mut buf = vec![0u8; 256 * 1024];
+    use std::io::Read;
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        ctx.update(&buf[..n]);
+    }
+    let out = ctx.finish();
+    Ok(out.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// 粗校验：文件头是 MZ（Windows PE 可执行）。
+fn looks_like_exe(path: &std::path::Path) -> bool {
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut b = [0u8; 2];
+    use std::io::Read;
+    if f.read_exact(&mut b).is_err() {
+        return false;
+    }
+    &b == b"MZ"
+}
+
+// ---------------------------------------------------------------- 在线收听（边下边播 · 本地缓存）
+
+/// 在线收听：预检（真能播）→ 缓存到本地 → 入库。
+/// 失败不入列；已有在线歌/本地下载版直接返回对应歌。
+#[tauri::command]
+pub async fn online_add(
+    app: tauri::AppHandle,
+    source_id: String,
+    track_id: String,
+    title: String,
+    artist: String,
+    album: String,
+    cover_url: Option<String>,
+    duration_secs: Option<u64>,
+) -> serde_json::Value {
+    let cover = cover_url.unwrap_or_default();
+    let dur = duration_secs.unwrap_or(0);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        crate::online::online_add_via_dir(&state.dir, &source_id, &track_id, &title, &artist, &album, &cover, dur, &state)
+    })
+    .await;
+    match res {
+        Ok(v) => v,
+        Err(e) => serde_json::json!({ "kind": "failed", "message": format!("任务异常: {e}") }),
+    }
+}
+
+/// 清理所有在线缓存（删除缓存文件 + 在线歌记录）
+#[tauri::command]
+pub fn online_clear_cache(state: State<'_, AppState>) -> serde_json::Value {
+    crate::online::clear_cache(&state)
+}
+
+/// 在线缓存占用
+#[tauri::command]
+pub fn online_cache_stats(state: State<'_, AppState>) -> serde_json::Value {
+    crate::online::cache_stats(&state)
+}
+
+/// 在线歌补全（再次播放时调用）：缺封面就拉封面、缺歌词就拉歌词；本地歌不处理。
+#[tauri::command]
+pub async fn online_repair(
+    app: tauri::AppHandle,
+    song_id: String,
+) -> serde_json::Value {
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        crate::online::repair_online(&state, &song_id)
+    })
+    .await;
+    res.unwrap_or_else(|e| serde_json::json!({ "ok": false, "cover": false, "lyric": false, "message": format!("任务异常: {e}") }))
+}
+
+/// 删除单首在线歌（移除记录 + 删缓存文件）
+#[tauri::command]
+pub fn online_remove(state: State<'_, AppState>, song_id: String) -> Result<Snapshot, String> {
+    let mut path: Option<String> = None;
+    state.write(|d| {
+        if let Some(s) = d.songs.iter().find(|s| s.id == song_id) {
+            if s.online.is_some() {
+                path = Some(s.filepath.clone());
+            }
+        }
+        d.songs.retain(|s| !(s.id == song_id && s.online.is_some()));
+    });
+    if let Some(p) = path {
+        if !p.is_empty() {
+            crate::online::remove_cache_files(&p);
+        }
+    }
+    state.save_library();
+    Ok(state.snapshot())
+}
+
 /// 把检查结果转成前端 JSON。
 pub fn update_result_json(r: crate::download::updatecheck::CheckResult) -> serde_json::Value {
     use crate::download::updatecheck::CheckResult;
@@ -1467,6 +1787,9 @@ pub fn update_result_json(r: crate::download::updatecheck::CheckResult) -> serde
             url,
             notes,
             published,
+            setup_url,
+            portable_url,
+            setup_sha256,
         } => serde_json::json!({
             "check": "update",
             "latest": latest,
@@ -1474,6 +1797,9 @@ pub fn update_result_json(r: crate::download::updatecheck::CheckResult) -> serde
             "url": url,
             "notes": notes,
             "published": published,
+            "setupUrl": setup_url,
+            "portableUrl": portable_url,
+            "setupSha256": setup_sha256,
         }),
         CheckResult::UpToDate => serde_json::json!({
             "check": "up-to-date",

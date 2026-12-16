@@ -10,6 +10,7 @@ import {
   TimerOff,
   TriangleAlert,
   Download,
+  Headphones,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -69,9 +70,11 @@ interface Props {
   preferred: Quality;
   /** 选中某条结果 → 交给下载队列 */
   onDownload(result: SearchResult): Promise<void> | void;
+  /** 在线收听：预检真能播后加入歌曲列表（缓存到本地） */
+  onListen(result: SearchResult): Promise<void> | void;
 }
 
-export function SearchPanel({ preferred, onDownload }: Props) {
+export function SearchPanel({ preferred, onDownload, onListen }: Props) {
   const [query, setQuery] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
   const [resp, setResp] = useState<SearchResponse | null>(null);
@@ -149,6 +152,22 @@ export function SearchPanel({ preferred, onDownload }: Props) {
       }
     },
     [onDownload]
+  );
+
+  // 在线收听（预检 + 缓存中）：按行 key 记 busy，防重复点击
+  const [listenBusyId, setListenBusyId] = useState<string>("");
+  const listen = useCallback(
+    async (r: SearchResult) => {
+      const key = `${r.sourceId}:${r.trackId}`;
+      if (listenBusyId) return;
+      setListenBusyId(key);
+      try {
+        await onListen(r);
+      } finally {
+        setListenBusyId("");
+      }
+    },
+    [listenBusyId, onListen]
   );
 
   const failed = resp?.sources.filter((s) => s.state === "timeout" || s.state === "error") ?? [];
@@ -376,6 +395,9 @@ export function SearchPanel({ preferred, onDownload }: Props) {
                     busy={busyId === `${r.sourceId}:${r.trackId}`}
                     onHover={() => setSelected(i)}
                     onRun={() => void pick(r)}
+                    onListen={() => void listen(r)}
+                    listenBusy={listenBusyId === `${r.sourceId}:${r.trackId}`}
+                    listening={listenBusyId !== ""}
                   />
                 ))}
               </Command>
@@ -396,6 +418,9 @@ function ResultRow({
   busy,
   onHover,
   onRun,
+  onListen,
+  listenBusy,
+  listening,
 }: {
   result: SearchResult;
   index: number;
@@ -403,6 +428,9 @@ function ResultRow({
   busy: boolean;
   onHover(): void;
   onRun(): void;
+  onListen(): void;
+  listenBusy: boolean;
+  listening: boolean;
 }) {
   // 远程封面：后端代取（带 Referer，避免 CDN 403）→ 已经是 data: URL。
   // 拿不到就用底色 + 音符图标兜底，不留白。
@@ -482,6 +510,30 @@ function ResultRow({
       <Badge tone="default" className="shrink-0">
         {result.sourceName}
       </Badge>
+
+      {/* 在线收听：预检能播才入列表（缓存到本地），失败不入列 */}
+      <button
+        type="button"
+        title="在线收听（先验证能播，再加入歌曲列表）"
+        disabled={noAudio || listenBusy || listening}
+        onMouseDown={(e) => {
+          // 阻止 CommandItem 的 onRun（下载）
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          onListen();
+        }}
+        className={cn(
+          "ml-0.5 flex h-7 shrink-0 items-center gap-1 rounded-[9px] px-2 text-[10px] font-semibold transition-colors",
+          "bg-accent/10 text-accent-deep hover:bg-accent/20",
+          (noAudio || listening) && "cursor-not-allowed opacity-40"
+        )}
+      >
+        {listenBusy ? <Loader2 size={11} className="animate-spin" /> : <Headphones size={11} />}
+        在线收听
+      </button>
 
       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] text-ink-3">
         {busy ? (

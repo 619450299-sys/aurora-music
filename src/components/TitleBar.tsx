@@ -9,7 +9,7 @@ import { useSettings } from "@/store/settings";
 import { api } from "@/lib/api";
 import type { UpdateCheck } from "@/lib/types";
 import { AnchorPopover } from "./ui/AnchorPopover";
-import { UpdateNotice } from "./UpdateNotice";
+import { UpdateNotice, setCachedUpdate, useUpdateDlState } from "./UpdateNotice";
 import { Button } from "./ui/Button";
 
 export function TitleBar() {
@@ -21,6 +21,10 @@ export function TitleBar() {
   /** 有新版本时非空；点击品牌区弹出提示 */
   const [update, setUpdate] = useState<UpdateCheck | null>(null);
   const [noticeOpen, setNoticeOpen] = useState(false);
+  const updateDl = useUpdateDlState();
+  // 下载完成但用户还没打开过提示 → 红点提醒；打开提示后清除
+  const [dlAck, setDlAck] = useState(false);
+  const dlDoneUnseen = updateDl.state === "done" && !dlAck;
   // 自定义音源 updateAlert 的提示（独立于软件版本更新）
   const [srcAlert, setSrcAlert] = useState<{ name: string; log: string; updateUrl: string } | null>(null);
   const [srcNoticeOpen, setSrcNoticeOpen] = useState(true);
@@ -44,6 +48,7 @@ export function TitleBar() {
       if (compareSemver(p.latest, p.current) <= 0) return;
 
       setUpdate(p);
+      setCachedUpdate(p);
       // 不自动弹窗打扰 —— 只在标题栏显示一个小标记，用户点了才展开
     }).then((fn) => {
       unlisten = fn;
@@ -109,7 +114,12 @@ export function TitleBar() {
             <button
               ref={brandRef}
               data-popover-anchor
-              onClick={() => setNoticeOpen((v) => !v)}
+              onClick={() => {
+                setNoticeOpen((v) => {
+                  if (!v) setDlAck(true);
+                  return !v;
+                });
+              }}
               title={`发现新版本 ${update.check === "update" ? update.latest : ""}，点击查看`}
               className="group flex items-center gap-2"
             >
@@ -118,8 +128,15 @@ export function TitleBar() {
               </span>
               {/* 6px 小圆点实测几乎看不见（用户截图确认），改成带文字的胶囊。
                   白点去掉：它和「新」字挤在一起像脏点，文字本身已经说明了意思 */}
-              <span className="rounded-full bg-accent px-[7px] py-[2.5px] text-[9.5px] font-semibold leading-none text-white shadow-[0_3px_10px_-3px_var(--accent-glow)] transition group-hover:brightness-110">
+              <span className="relative rounded-full bg-accent px-[7px] py-[2.5px] text-[9.5px] font-semibold leading-none text-white shadow-[0_3px_10px_-3px_var(--accent-glow)] transition group-hover:brightness-110">
                 {update.check === "update" ? `新版本 ${update.latest}` : "有新版本"}
+                {dlDoneUnseen && (
+                  <span
+                    className="absolute -right-1 -top-1 h-[7px] w-[7px] rounded-full bg-[#F0435C] ring-2 ring-white"
+                    aria-label="新版本已下载"
+                    title="新版本安装包已下载完成"
+                  />
+                )}
               </span>
             </button>
           ) : (
@@ -141,7 +158,7 @@ export function TitleBar() {
         open={noticeOpen && !!update}
         onClose={() => setNoticeOpen(false)}
         anchor={brandRef.current}
-        width={380}
+        width={460}
         label="版本更新"
       >
         {update && <UpdateNotice data={update} onClose={() => setNoticeOpen(false)} />}

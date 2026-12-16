@@ -763,6 +763,65 @@ pub fn try_lyric(
     })
 }
 
+/// 平台源 lyric：按平台 sourceId（netease/kugou/qqmusic/kuwo/migu）让当前启用的脚本
+/// 用该平台的 `lyric` 动作取歌词（洛雪脚本里 kw/mg 等平台源可以声明 lyric 动作）。
+///
+/// 返回：
+/// - `Some(Ok(lyric))`：脚本返回了可用歌词文本；
+/// - `Some(Err(..))`：脚本声明了 lyric 但调用失败；
+/// - `None`：未启用音源 / 脚本未声明该平台或该平台没有 lyric 动作（调用方走内置兜底）。
+pub fn try_platform_lyric(
+    source_id: &str,
+    track_id: &str,
+    name: &str,
+    artist: &str,
+    album: &str,
+) -> Option<Result<String, String>> {
+    if active_id().is_none() {
+        return None;
+    }
+    let lx_source = match source_id {
+        "netease" => "wy",
+        "kugou" => "kg",
+        "qqmusic" => "tx",
+        "kuwo" => "kw",
+        "migu" => "mg",
+        _ => return None,
+    };
+    let declared = runtime::declared_sources();
+    let src = declared.get(lx_source)?;
+    let actions: Vec<&str> = src
+        .get("actions")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+        .unwrap_or_default();
+    if !actions.contains(&"lyric") {
+        return None;
+    }
+    let music_info = music_info_for(source_id, track_id, name, artist, album);
+    let req = runtime::ScriptRequest {
+        source: lx_source.to_string(),
+        action: "lyric".to_string(),
+        info: json!({ "type": null, "musicInfo": music_info }),
+    };
+    Some(match runtime::call(req) {
+        Ok(res) => {
+            let lyric = res
+                .data
+                .get("lyric")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            if lyric.trim().is_empty() {
+                Err("脚本返回空歌词".into())
+            } else {
+                Ok(lyric)
+            }
+        }
+        Err(e) => Err(e),
+    })
+}
+
 /// `local` 源的 `pic` 动作：返回封面 URL（经协议校验）。
 pub fn try_pic(
     name: &str,

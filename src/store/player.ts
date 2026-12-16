@@ -34,6 +34,8 @@ interface PlayerState {
   lyrics: LyricLine[];
   lyricIndex: number;
   lyricPath: string;
+  /** 当前歌词是否为纯文本（无时间轴）→ 歌词区静态展示 */
+  lyricStatic: boolean;
   audioError: string | null;
   lyricsWindowOpen: boolean;
   /**
@@ -93,6 +95,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   lyrics: [],
   lyricIndex: -1,
   lyricPath: "",
+  lyricStatic: false,
   audioError: null,
   lyricsWindowOpen: false,
   playingId: "",
@@ -194,6 +197,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       lyricIndex: -1,
       lyrics: [],
       lyricPath: "",
+      lyricStatic: false,
       audioError: null,
       playing: true,
     });
@@ -258,7 +262,25 @@ export const usePlayer = create<PlayerState>((set, get) => ({
         usePlayer.setState({ duration: real });
       }
     }
-    void get().reloadLyrics(song);
+    // 在线歌：再次播放时补拉缺失的封面/歌词（只对在线歌；本地歌直接 reloadLyrics）
+    if (song.online) {
+      void (async () => {
+        try {
+          const r = await api.onlineRepair(song.id);
+          if (token !== loadToken) return;
+          if (r?.cover) {
+            const { invalidateLocalCover } = await import("@/lib/cover");
+            invalidateLocalCover(song.filepath);
+          }
+          if (r?.lyric) await get().reloadLyrics(song);
+          else if (!song.lrcPath) void get().reloadLyrics(song);
+        } catch {
+          void get().reloadLyrics(song);
+        }
+      })();
+    } else {
+      void get().reloadLyrics(song);
+    }
   },
 
   async playSong(song) {
@@ -465,16 +487,16 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
     // 直接走读取，不做 `if (!path) findLyric` 的兜底 —— 路径是确定给的
     if (!path) {
-      set({ lyrics: [], lyricIndex: -1, lyricPath: "" });
+      set({ lyrics: [], lyricIndex: -1, lyricPath: "", lyricStatic: false });
       return;
     }
     try {
       const parsed = await api.readLyrics(path);
       lyricCache.set(path, parsed.lines);
-      set({ lyrics: parsed.lines, lyricIndex: -1, lyricPath: path });
+      set({ lyrics: parsed.lines, lyricIndex: -1, lyricPath: path, lyricStatic: Boolean(parsed.staticText) });
     } catch (e) {
       if (import.meta.env.DEV) console.error("[lyrics] 读取失败", path, e);
-      set({ lyrics: [], lyricIndex: -1, lyricPath: "" });
+      set({ lyrics: [], lyricIndex: -1, lyricPath: "", lyricStatic: false });
     }
   },
 
@@ -483,7 +505,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     try {
       const fromSrc = await api.sourcesLocalLyric(song.title || "", song.artist || "", song.album || "", song.filepath).catch(() => null);
       if (fromSrc && fromSrc.lines.length > 0 && get().current()?.id === song.id) {
-        set({ lyrics: fromSrc.lines, lyricIndex: -1, lyricPath: `lx:${song.filepath}` });
+        set({ lyrics: fromSrc.lines, lyricIndex: -1, lyricPath: `lx:${song.filepath}`, lyricStatic: false });
         return;
       }
     } catch {
@@ -494,20 +516,20 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       path = (await api.findLyric(song.filepath).catch(() => null)) ?? "";
     }
     if (!path) {
-      set({ lyrics: [], lyricIndex: -1, lyricPath: "" });
+      set({ lyrics: [], lyricIndex: -1, lyricPath: "", lyricStatic: false });
       return;
     }
     const cached = lyricCache.get(path);
     if (cached) {
-      set({ lyrics: cached, lyricIndex: -1, lyricPath: path });
+      set({ lyrics: cached, lyricIndex: -1, lyricPath: path, lyricStatic: false });
       return;
     }
     try {
       const parsed = await api.readLyrics(path);
       lyricCache.set(path, parsed.lines);
-      set({ lyrics: parsed.lines, lyricIndex: -1, lyricPath: path });
+      set({ lyrics: parsed.lines, lyricIndex: -1, lyricPath: path, lyricStatic: Boolean(parsed.staticText) });
     } catch {
-      set({ lyrics: [], lyricIndex: -1, lyricPath: "" });
+      set({ lyrics: [], lyricIndex: -1, lyricPath: "", lyricStatic: false });
     }
   },
 

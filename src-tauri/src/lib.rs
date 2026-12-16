@@ -10,6 +10,7 @@ mod local_delete;
 mod lrc;
 mod media;
 mod native_playback;
+pub mod online;
 mod pcm_scale;
 mod shutdown;
 mod sources;
@@ -72,6 +73,7 @@ pub fn run() {
             // 下载队列：注入 AppHandle 并起常驻调度线程
             st.downloads.set_app(app.handle().clone());
             st.downloads.start();
+            online::enforce_cache_limit(&st);
             logger::log(&format!(
                 "数据目录 {} · 歌曲 {} 首 · 歌单 {}",
                 st.dir.display(),
@@ -193,6 +195,13 @@ pub fn run() {
             commands::achievements_set,
             commands::achievements_reset,
             commands::update_check,
+            commands::update_download,
+            commands::update_install,
+            commands::online_add,
+            commands::online_clear_cache,
+            commands::online_cache_stats,
+            commands::online_remove,
+            commands::online_repair,
             commands::app_version,
             commands::resolve_link,
             commands::music_search,

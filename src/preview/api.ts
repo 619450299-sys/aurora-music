@@ -457,6 +457,13 @@ export const api = {
   },
   // 版本检查：预览返回「已是最新」，不弹提示（避免预览界面出现假更新）
   updateCheck: async () => ({ check: "up-to-date" as const, current: "2.0.0" }),
+  updateDownload: async () => ({ path: "C:/demo/updates/Aurora-Music-Setup.exe", fileName: "Aurora-Music-Setup.exe", size: 0 }),
+  updateInstall: async () => {},
+  onlineAdd: async () => ({ kind: "failed" as const, message: "preview 不支持在线收听" }),
+  onlineClearCache: async () => ({ removed: 0, removedSongs: 0 }),
+  onlineCacheStats: async () => ({ bytes: 0, files: 0, limit: 1073741824 }),
+  onlineRemove: async () => ({ songs: [], playlists: [], currentId: "__library__", settings: {}, dataDir: "" } as never),
+  onlineRepair: async () => ({ ok: false, cover: false, lyric: false }),
   appVersion: async () => "2.0.0",
   // ---- 网络导入（预览用假数据：只驱动 UI，不落盘）----
   resolveLink: async (): Promise<RemoteSong> => ({

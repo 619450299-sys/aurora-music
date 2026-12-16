@@ -132,6 +132,18 @@ export function coverEntryForRemote(url: string): CoverEntry {
 }
 
 /** 组件里用：订阅一条封面记录，并在首次渲染时触发加载 */
+/** 在线歌补全封面后：清掉该路径的负缓存/旧条目，让组件重新拉一次封面 */
+export function invalidateLocalCover(path: string) {
+  if (!path) return;
+  const key = `local:${path}`;
+  negative.delete(key);
+  useCovers.setState((s) => {
+    const next = { ...s.entries };
+    delete next[key];
+    return { entries: next };
+  });
+}
+
 export function useLocalCover(
   path: string | undefined,
   meta?: { name?: string; artist?: string; album?: string }

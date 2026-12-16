@@ -32,6 +32,9 @@ pub struct ParsedLyrics {
     pub artist: String,
     pub album: String,
     pub offset_ms: i64,
+    /// 纯文本歌词（没有任何时间标签）→ 前端走「静态展示」模式，不做高亮/滚动
+    #[serde(default)]
+    pub static_text: bool,
 }
 
 fn decode(bytes: &[u8]) -> String {
@@ -230,6 +233,29 @@ pub fn parse_lrc(content: &str) -> ParsedLyrics {
             word_times: rel,
         })
         .collect();
+
+    // 没有任何带时间标签的行 → 纯文本歌词（网易等平台对部分新歌只给「作词/作曲/正文」纯文本）。
+    // 保留原文，按行生成 time_ms=0 的静态行，界面用 static_text 识别后只做静态展示。
+    if out.lines.is_empty() {
+        for raw_line in content.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            // 跳过 [ti:xxx] 这类元信息（上面已经单独处理）
+            if line.starts_with('[') && line.ends_with(']') && !line.starts_with("[0") {
+                continue;
+            }
+            out.lines.push(LyricLine {
+                time_ms: 0,
+                text: line.to_string(),
+                word_times: Vec::new(),
+            });
+        }
+        if !out.lines.is_empty() {
+            out.static_text = true;
+        }
+    }
     out
 }
 

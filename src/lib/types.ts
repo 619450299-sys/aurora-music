@@ -1,5 +1,13 @@
 // 与 Rust 端 serde(camelCase) 一一对应的数据结构
 
+export interface OnlineMeta {
+  sourceId: string;
+  trackId: string;
+  quality: string;
+  cachedAt: number;
+  key: string;
+}
+
 export interface Song {
   id: string;
   filepath: string;
@@ -9,6 +17,8 @@ export interface Song {
   duration: number; // 毫秒
   lrcPath: string;
   addedAt: number;
+  /** 非空 = 在线收听（缓存到本地的在线歌）；空/未定义 = 本地歌曲 */
+  online?: OnlineMeta | null;
 }
 
 export interface Playlist {
@@ -62,6 +72,8 @@ export interface ParsedLyrics {
   artist: string;
   album: string;
   offsetMs: number;
+  /** 纯文本歌词（无任何时间标签）→ 歌词区走静态展示，不做逐行高亮/滚动 */
+  staticText?: boolean;
 }
 
 /** 音质档位（与 Rust `Quality` 的 serde snake_case 一一对应） */
@@ -447,6 +459,8 @@ export interface HealthIssue {
   size: number;
   /** 时长（毫秒） */
   duration: number;
+  /** 是否在线收听（缓存到本地的在线歌） */
+  online?: boolean;
 }
 
 export interface HealthDimension {
@@ -574,6 +588,12 @@ export type UpdateCheck =
       /** 更新说明（已截到前 8 行） */
       notes: string;
       published: string;
+      /** 安装版安装包直链（Release 资产 *-Setup.exe） */
+      setupUrl?: string;
+      /** 便携版直链（Release 资产 *-Portable.exe） */
+      portableUrl?: string;
+      /** 安装版 SHA-256（GitHub asset digest，hex 小写） */
+      setupSha256?: string;
     }
   | { check: "up-to-date"; current: string }
   | { check: "failed"; message: string };

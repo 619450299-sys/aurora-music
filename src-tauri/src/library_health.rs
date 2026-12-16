@@ -45,6 +45,8 @@ pub struct Issue {
     pub size: u64,
     /// 时长（毫秒），来自索引。重复曲目靠它区分版本。
     pub duration: u64,
+    /// 是否在线收听（缓存到本地的在线歌）—— 体检行上标「在线」，删除时删缓存
+    pub online: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -101,7 +103,10 @@ fn count_light(key: &str, songs: &[Song]) -> usize {
         "tags" => songs.iter().filter(|s| tag_gap(s).is_some()).count(),
         "quality" => songs.iter().filter(|s| quality_gap(s).is_some()).count(),
         "media" => songs.iter().filter(|s| media_gap(s).is_some()).count(),
-        "naming" => songs.iter().filter(|s| naming_gap(&s.filepath).is_some()).count(),
+        "naming" => songs
+            .iter()
+            .filter(|s| s.online.is_none() && naming_gap(&s.filepath).is_some())
+            .count(),
         _ => 0,
     }
 }
@@ -140,7 +145,12 @@ fn single_issue(key: &str, s: &Song) -> Option<Issue> {
         "tags" => (tag_gap(s)?, "enrich"),
         "quality" => (quality_gap(s)?, "none"),
         "media" => (media_gap(s)?, "enrich"),
-        "naming" => (naming_gap(&s.filepath)?, "none"),
+        "naming" => {
+            if s.online.is_some() {
+                return None;
+            }
+            (naming_gap(&s.filepath)?, "none")
+        }
         _ => return None,
     };
     Some(Issue {
@@ -152,6 +162,7 @@ fn single_issue(key: &str, s: &Song) -> Option<Issue> {
         action: action.to_string(),
         size: file_size(&s.filepath),
         duration: s.duration,
+        online: s.online.is_some(),
     })
 }
 
@@ -225,6 +236,8 @@ fn media_gap(s: &Song) -> Option<String> {
 
 /// 命名不规范：残留 `-五年` 之类的署名后缀、或带 `【】` `()` 等营销标记。
 fn naming_gap(path: &str) -> Option<String> {
+    // 在线歌的缓存文件名是系统生成的 id（如 658991cc000.ogg），不是用户命名 → 不参与命名检查
+    // （调用方用 filepath，这里无法区分；改为在 single_issue/count_light 侧跳过 online）
     let stem = Path::new(path)
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())?;
@@ -287,6 +300,7 @@ fn duplicates(songs: &[Song]) -> Vec<Issue> {
                 action: "remove".into(),
                 size: file_size(&s.filepath),
                 duration: s.duration,
+                online: s.online.is_some(),
             });
         }
     }

@@ -38,7 +38,7 @@ pub fn now_ts() -> i64 {
 
 // ---------------------------------------------------------------- 数据模型
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Song {
     #[serde(default)]
@@ -58,6 +58,30 @@ pub struct Song {
     pub lrc_path: String,
     #[serde(default)]
     pub added_at: i64,
+    /// 「在线收听」的歌：在线来源信息（None = 本地歌曲）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub online: Option<OnlineMeta>,
+}
+
+/// 在线歌的元信息（随 Song 持久化到 library.json，缓存文件删了也记得它是在线歌）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineMeta {
+    /// 音源平台：netease / kugou / qqmusic / kuwo / migu（与搜索结果 sourceId 一致）
+    #[serde(default)]
+    pub source_id: String,
+    /// 平台内曲目 ID（网易数字 id / 酷狗 hash / QQ songmid / 酷我 rid / 咪咕 copyrightId）
+    #[serde(default)]
+    pub track_id: String,
+    /// 在线收听时拿到的音质（"320k" / "flac" 等）
+    #[serde(default)]
+    pub quality: String,
+    /// 在线收听时间（秒）—— 用于 LRU 淘汰
+    #[serde(default)]
+    pub cached_at: i64,
+    /// 歌曲去重键：sourceId:trackId
+    #[serde(default)]
+    pub key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -484,6 +508,7 @@ fn migrate_legacy(new_dir: &Path) -> Option<LibraryData> {
                         .map(|s| s.to_string())
                         .unwrap_or_default(),
                     added_at: now_ts(),
+                    online: None,
                 });
             }
         }

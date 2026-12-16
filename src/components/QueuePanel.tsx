@@ -1,24 +1,4 @@
-import {
-  ArrowDown,
-  ArrowUp,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsUpDown,
-  Disc3,
-  GripVertical,
-  ListMusic,
-  MoreHorizontal,
-  Pause,
-  Play,
-  Plus,
-  Search,
-  Trash2,
-  FolderSearch,
-  FileMusic,
-  Sparkles,
-  X,
-  FileX2,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Disc3, GripVertical, ListMusic, MoreHorizontal, Pause, Play, Plus, Search, Trash2, FolderSearch, FileMusic, Sparkles, X, FileX2, Cloud } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { createPortal } from "react-dom";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -1034,14 +1014,26 @@ function SongRow({
             之前第二行放「艺术家 · 有歌词」，别人用的时候看不懂那是啥，
             而且文件名里带署名（`歌名-五年`）时会被拆得乱七八糟。
             详情统一放到鼠标悬停的浮层里，需要时再看。 */}
-        <p
-          className={cn(
-            "truncate text-[12.5px] font-semibold leading-tight",
-            active ? "text-accent-deep" : "text-ink"
+        <div className="flex min-w-0 items-center gap-1.5">
+          <p
+            className={cn(
+              "min-w-0 truncate text-[12.5px] font-semibold leading-tight",
+              active ? "text-accent-deep" : "text-ink"
+            )}
+          >
+            {song.title}
+          </p>
+          {/* 在线收听标识：缓存到本地的在线歌（点击可播放缓存），本地歌不标 */}
+          {song.online && (
+            <span
+              className="flex shrink-0 items-center gap-0.5 rounded-full bg-accent/12 px-1.5 py-[1.5px] text-[9px] font-semibold leading-none text-accent-deep"
+              title={`在线收听（已缓存到本地 · ${song.online.sourceId}${song.online.quality ? " · " + song.online.quality : ""}），缓存文件可离线播放`}
+            >
+              <Cloud size={9} strokeWidth={2.2} />
+              在线
+            </span>
           )}
-        >
-          {song.title}
-        </p>
+        </div>
       </div>
 
       <span className="shrink-0 text-[10.5px] font-medium tabular-nums text-ink-3">

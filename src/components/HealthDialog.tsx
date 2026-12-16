@@ -186,7 +186,7 @@ export function HealthDialog({ open, onClose, onEnrich, anchor }: Props) {
       useApp.getState().applySnapshot(snap);
       const cur = usePlayer.getState().current();
       if (cur && ids.includes(cur.id)) usePlayer.getState().stop();
-      toast.info(`已从音乐库移除 ${ids.length} 首（文件没动）`);
+      toast.info(`已从音乐库移除 ${ids.length} 首（本地文件未动；在线歌缓存已一并清理）`);
       void runOverview();
     } catch (e) {
       toast.error(`移除失败：${e}`);
@@ -464,7 +464,14 @@ function IssueRow({
         className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--accent)]"
       />
       <div className="min-w-0 flex-1" title={item.path}>
-        <p className="truncate text-[12px] font-semibold text-ink">{item.title}</p>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <p className="min-w-0 truncate text-[12px] font-semibold text-ink">{item.title}</p>
+          {item.online && (
+            <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-accent/12 px-1.5 py-[1px] text-[8.5px] font-semibold leading-none text-accent-deep">
+              在线
+            </span>
+          )}
+        </div>
         <p className="truncate text-[10px] text-ink-3">{item.artist || "未知歌手"}</p>
         {verbosePath && (
           <>

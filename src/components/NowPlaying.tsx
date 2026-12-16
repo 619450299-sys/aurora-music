@@ -1,19 +1,4 @@
-import {
-  ArrowRight,
-  ListMusic,
-  Pause,
-  Play,
-  Repeat,
-  Repeat1,
-  Shuffle,
-  SkipBack,
-  SkipForward,
-  SlidersHorizontal,
-  Subtitles,
-  Volume1,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+import { ArrowRight, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Subtitles, Volume1, Volume2, VolumeX, Cloud } from "lucide-react";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { AlbumArt } from "./AlbumArt";
@@ -241,9 +226,20 @@ export function NowPlaying({ onOpenDownload, onOpenSettings }: Props) {
           </div>
 
           <div className="mt-2.5 min-w-0">
-            <h1 className="truncate text-[27px] font-semibold leading-[1.14] tracking-tightest text-ink">
-              {song?.title ?? "还没有选歌"}
-            </h1>
+            <div className="flex min-w-0 items-center gap-2">
+              <h1 className="min-w-0 truncate text-[27px] font-semibold leading-[1.14] tracking-tightest text-ink">
+                {song?.title ?? "还没有选歌"}
+              </h1>
+              {song?.online && (
+                <span
+                  className="flex shrink-0 items-center gap-0.5 rounded-full bg-accent/12 px-1.5 py-[2px] text-[9.5px] font-semibold leading-none text-accent-deep"
+                  title={`在线收听（已缓存到本地 · ${song.online.sourceId}），可离线播放`}
+                >
+                  <Cloud size={9.5} strokeWidth={2.2} />
+                  在线
+                </span>
+              )}
+            </div>
             <p className="mt-1 truncate text-[13px] font-medium text-ink-2">
               {song ? song.artist || "未知艺术家" : "导入本地音频，或粘贴一首歌的分享链接"}
             </p>

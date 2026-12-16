@@ -38,6 +38,7 @@ const RELEASES_PAGE: &str = "https://github.com/wunian-dev/aurora-music/releases
 /// 当前编译进去的版本号（与 Cargo.toml / tauri.conf.json 同源）
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+
 // ---------------------------------------------------------------- 版本比较
 
 /// 语义化版本号（只取 major.minor.patch，忽略预发布后缀）
@@ -130,6 +131,12 @@ pub enum CheckResult {
         notes: String,
         /// 发布时间（ISO8601）
         published: String,
+        /// 安装版安装包直链（Release 资产 `*-Setup.exe`，没有则为空）
+        setup_url: String,
+        /// 便携版直链（Release 资产 `*-Portable.exe`，没有则为空）
+        portable_url: String,
+        /// 安装版资产 SHA-256（GitHub asset digest，格式 `sha256:...`，没有则为空）
+        setup_sha256: String,
     },
     /// 已是最新
     UpToDate,
@@ -197,6 +204,36 @@ pub fn compare_release(release: &Value, current: &str) -> CheckResult {
         .trim()
         .to_string();
 
+    // 从 release.assets 里挑出安装版 / 便携版直链（browser_download_url）
+    let mut setup_url = String::new();
+    let mut portable_url = String::new();
+    let mut setup_sha256 = String::new();
+    if let Some(assets) = release.get("assets").and_then(|x| x.as_array()) {
+        for a in assets {
+            let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("");
+            let dl = a
+                .get("browser_download_url")
+                .and_then(|x| x.as_str())
+                .filter(|u| u.starts_with("https://"))
+                .unwrap_or("");
+            if dl.is_empty() {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with("-setup.exe") {
+                setup_url = dl.to_string();
+                setup_sha256 = a
+                    .get("digest")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim_start_matches("sha256:")
+                    .to_ascii_lowercase();
+            } else if lower.ends_with("-portable.exe") {
+                portable_url = dl.to_string();
+            }
+        }
+    }
+
     CheckResult::Update {
         latest: format!("{}.{}.{}", latest.major, latest.minor, latest.patch),
         current: format!("{}.{}.{}", cur.major, cur.minor, cur.patch),
@@ -207,6 +244,9 @@ pub fn compare_release(release: &Value, current: &str) -> CheckResult {
             .and_then(|x| x.as_str())
             .unwrap_or("")
             .to_string(),
+        setup_url,
+        portable_url,
+        setup_sha256,
     }
 }
 
