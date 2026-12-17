@@ -522,6 +522,7 @@ mod tests {
             duration: 1000,
             lrc_path: String::new(),
             added_at: now_ts(),
+            online: None,
         }
     }
 

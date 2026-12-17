@@ -47,11 +47,15 @@ import { Progress } from "./ui/Progress";
 import { Select } from "./ui/Select";
 import { Switch } from "./ui/Switch";
 
+export type DownloadTab = "search" | "import" | "queue";
+
 interface Props {
   open: boolean;
   onClose(): void;
   /** 触发按钮，弹窗以它为锚点「长出来 / 缩回去」 */
   anchor?: HTMLElement | null;
+  /** 这次打开要落在哪个页签。每次从关闭→打开时生效，不打断弹窗内切页。 */
+  initialTab?: DownloadTab;
 }
 
 const STATIC_PLATFORMS: PlatformCapability[] = [
@@ -95,8 +99,8 @@ const STATE_LABEL: Record<TaskState, string> = {
   skipped: "已存在",
 };
 
-export function DownloadDialog({ open, onClose, anchor }: Props) {
-  const [tab, setTab] = useState<"search" | "import" | "queue">("search");
+export function DownloadDialog({ open, onClose, anchor, initialTab = "search" }: Props) {
+  const [tab, setTab] = useState<DownloadTab>(initialTab);
   const [link, setLink] = useState("");
   const [parsing, setParsing] = useState(false);
   const [remote, setRemote] = useState<RemoteSong | null>(null);
@@ -107,6 +111,12 @@ export function DownloadDialog({ open, onClose, anchor }: Props) {
   const [settings, setSettings] = useState<DownloadSettings | null>(null);
   const [platforms, setPlatforms] = useState<PlatformCapability[]>(STATIC_PLATFORMS);
   const applySnapshot = useApp((s) => s.applySnapshot);
+
+  // 「在线音乐」空态按钮会带 initialTab="search" 直达搜索页。
+  // 只在打开（或入口明确换页签）时落位，弹窗内手动切页不会被拽回去。
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
 
   // ---------------------------------------------------------- 队列订阅
   const refreshList = useCallback(async () => {
@@ -228,7 +238,7 @@ export function DownloadDialog({ open, onClose, anchor }: Props) {
    * 走的是**已有入口**：`resolve_track`（拿 RemoteSong）→ `download_enqueue`。
    * 不新开下载方法，也不在搜索里直接下 —— 搜索只管列候选。
    */
-  const downloadFromSearch = async (r: SearchResult) => {
+  const downloadFromSearch = async (r: SearchResult, fromChart: boolean) => {
     try {
       const song = await api.resolveTrack(r.sourceId, r.trackId, r.requestedQuality, {
         name: r.title,
@@ -244,7 +254,9 @@ export function DownloadDialog({ open, onClose, anchor }: Props) {
           ? `已加入队列：${song.name}（${QUALITY_LABEL[r.requestedQuality]}不可用，将下载${QUALITY_LABEL[actual]}）`
           : `已加入队列：${song.name}`
       );
-      setTab("queue");
+      // 榜单来源要保持结果页，方便连续对照榜单点下一首；
+      // 手动搜索维持原行为：入队后跳到队列页。
+      if (!fromChart) setTab("queue");
       void refreshList();
     } catch (e) {
       toast.error(`加入队列失败：${e}`);
@@ -407,6 +419,7 @@ export function DownloadDialog({ open, onClose, anchor }: Props) {
           >
             <SearchPanel
               preferred={settings?.preferredQuality ?? "lossless"}
+              active={open && tab === "search"}
               onDownload={downloadFromSearch}
               onListen={listenFromSearch}
             />
@@ -499,7 +512,7 @@ function RemotePreview({ remote }: { remote: RemoteSong }) {
   return (
     <div className="mt-3 flex items-center gap-3 rounded-inner border border-white/60 bg-white/50 p-3">
       <div
-        className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] text-white"
+        className="blend-cover relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] text-white"
         style={{
           background: cover.url
             ? undefined
@@ -589,7 +602,7 @@ function TaskRow({ task, onChanged }: { task: DownloadTask; onChanged(): Promise
     <div className="rounded-[14px] bg-white/45 px-3 py-2.5 ring-1 ring-white/60">
       <div className="flex items-center gap-2.5">
         <div
-          className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] text-white"
+          className="blend-cover relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] text-white"
           style={{
             background: cover.url
               ? undefined

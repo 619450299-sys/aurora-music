@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ChartResponse,
   CoverArt,
   CredentialStatus,
   DownloadSettings,
@@ -335,6 +336,8 @@ export const api = {
   // ---- 关键词搜索（聚合多源）----
   musicSearch: (query: string, preferred?: Quality) =>
     invoke<SearchResponse>("music_search", { query, preferred }),
+  /** 当前热歌榜：force=true 跳过缓存重新拉取；失败/缓存降级由后端处理。 */
+  musicCharts: (force = false) => invoke<ChartResponse>("music_charts", { force }),
   resolveTrack: (
     sourceId: string,
     trackId: string,

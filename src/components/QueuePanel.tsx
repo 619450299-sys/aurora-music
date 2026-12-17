@@ -5,7 +5,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useMemo, useState, useEffect, useRef } from "react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
-import { LIBRARY_ID, type Song } from "@/lib/types";
+import { LIBRARY_ID, ONLINE_ID, type Song } from "@/lib/types";
 import { useApp } from "@/store/app";
 import { usePlayer } from "@/store/player";
 import { useSettings } from "@/store/settings";
@@ -15,6 +15,7 @@ import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { useContextMenu } from "./ui/ContextMenu";
 import { SongAvatar, useHasCover } from "./AlbumArt";
+import type { DownloadTab } from "./DownloadDialog";
 import { DeleteLocalDialog } from "./DeleteLocalDialog";
 
 const MAX_ROWS = 400;
@@ -32,12 +33,14 @@ export function QueuePanel({
   onOpenEnrich,
 }: {
   /** 传回触发按钮本身，弹窗以它为锚点「长出来 / 缩回去」 */
-  onOpenDownload(anchor?: HTMLElement): void;
+  onOpenDownload(anchor?: HTMLElement, tab?: DownloadTab): void;
   /** 补全歌词与封面；传空数组 = 整库 */
   onOpenEnrich(ids: string[]): void;
 }) {
   const songs = usePlayer((s) => s.queue);
   const currentSong = usePlayer((s) => s.current());
+  const librarySongs = useApp((s) => s.songs);
+  const onlineCount = useMemo(() => librarySongs.filter((s) => Boolean(s.online)).length, [librarySongs]);
   const playing = usePlayer((s) => s.playing);
   const playIndex = usePlayer((s) => s.playIndex);
   const toggle = usePlayer((s) => s.toggle);
@@ -116,7 +119,8 @@ export function QueuePanel({
   const reorderSongs = useApp((s) => s.reorderSongs);
   const [dragFrom, setDragFrom] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<{ id: string; pos: "before" | "after" } | null>(null);
-  const canDrag = !query.trim() && !sort.key;
+  // 虚拟「在线音乐」是实时过滤视图，拖它不会写回全局顺序 → 禁用拖拽手柄。
+  const canDrag = !query.trim() && !sort.key && currentId !== ONLINE_ID;
 
   // 列表滚动容器：拖拽自动滚动每帧改它的 scrollTop（见下方 autoScroll）。
   const listRef = useRef<HTMLDivElement>(null);
@@ -453,7 +457,7 @@ export function QueuePanel({
   };
 
   const rowMenu = (e: React.MouseEvent, song: Song) => {
-    const inPlaylist = currentId !== LIBRARY_ID;
+    const inPlaylist = currentId !== LIBRARY_ID && currentId !== ONLINE_ID;
     menu.open(e, [
       { label: "播放", icon: <Play size={13} />, onSelect: () => void playIndex(songs.findIndex((s) => s.id === song.id)) },
       {
@@ -593,11 +597,14 @@ export function QueuePanel({
         · 溢出时右缘渐隐，提示"还能往右滚"。
       */}
       {/* pb-4 + strip pb-1：给下方自绘滚动条（轨道 8px + 条 4px）留足呼吸空间，
-          否则轨道紧贴胶囊行（用户反馈"挨得太近"）。 */}
-      <div className="mt-2 flex items-center gap-1 px-4 pb-4">
+          否则轨道紧贴胶囊行（用户反馈"挨得太近"）。
+          左侧 pl-2（8px）而非 px-4：左移箭头出现时，它左边还留着 16px 空白，
+          把这一半让给胶囊行，滚动条可显示宽度多 8px。右侧保持 pr-4，+ 按钮不动。 */}
+      <div className="mt-2 flex items-center gap-1 pb-4 pl-2 pr-4">
         {/* 左右箭头**常驻占位**（固定 20px，不条件渲染）：
             之前按 canLeft/canRight 条件增删，滚动时箭头一出现/消失，
-            胶囊行宽度跟着变 → 整个 strip 重排、视觉跳。现在只切 visibility。 */}
+            胶囊行宽度跟着变 → 整个 strip 重排、视觉跳。现在只切 visibility。
+            左侧缩进固定收紧，不跟 canLeft 变化，避免滚动时再跳一次。 */}
         <button
           className={cn(
             "icon-btn h-6 w-5 shrink-0",
@@ -637,6 +644,17 @@ export function QueuePanel({
               onClick={() => void goTo(LIBRARY_ID)}
             >
               全部音乐
+            </button>
+            {/* 虚拟「在线音乐」：固定第二位，按 song.online 实时过滤。
+                不加右键菜单、不落盘为真实歌单，所以不会出现在 playlists 里。 */}
+            <button
+              className="pill h-7 shrink-0 px-2.5"
+              data-active={currentId === ONLINE_ID}
+              onClick={() => void goTo(ONLINE_ID)}
+              title={`在线音乐 · ${onlineCount} 首（按 song.online 实时过滤）`}
+            >
+              <Cloud size={12} strokeWidth={2.1} className="mr-1" />
+              在线音乐
             </button>
             {playlists.map((p) => (
               <button
@@ -736,9 +754,20 @@ export function QueuePanel({
               {query ? "没有匹配的歌曲" : "这里还没有歌"}
             </p>
             {!query && (
-              <button className="pill press mt-1 h-7" onClick={doImportFiles}>
-                <Plus size={12} /> 导入音频
-              </button>
+              // 只有虚拟「在线音乐」空态直达网络导入的搜索页；
+              // 其他歌单/全部音乐空态仍是原来的本地「导入音频」。
+              currentId === ONLINE_ID ? (
+                <button
+                  className="pill press mt-1 h-7"
+                  onClick={(e) => onOpenDownload(e.currentTarget, "search")}
+                >
+                  <Cloud size={12} strokeWidth={2.1} /> 去添加在线听
+                </button>
+              ) : (
+                <button className="pill press mt-1 h-7" onClick={doImportFiles}>
+                  <Plus size={12} /> 导入音频
+                </button>
+              )
             )}
           </div>
         ) : (
@@ -952,14 +981,14 @@ function SongRow({
       >
         {hasCover ? (
           <>
-            <SongAvatar song={song} size={28} rounded="rounded-[8px]" hideWhenEmpty />
+            <SongAvatar song={song} size={28} rounded="rounded-[8px]" className="queue-cover" hideWhenEmpty />
             {!active && (
-              <span className="absolute inset-0 flex items-center justify-center rounded-[8px] bg-[rgba(24,26,48,0.42)] opacity-0 transition-opacity duration-200 group-hover/cover:opacity-100">
+              <span className="absolute inset-0 z-20 flex items-center justify-center rounded-[8px] bg-[rgba(24,26,48,0.42)] opacity-0 transition-opacity duration-200 group-hover/cover:opacity-100">
                 <Play size={12} className="text-white" strokeWidth={2.4} fill="currentColor" />
               </span>
             )}
             {active && (
-              <span className="absolute inset-0 flex items-center justify-center rounded-[8px] bg-[rgba(24,26,48,0.46)]">
+              <span className="absolute inset-0 z-20 flex items-center justify-center rounded-[8px] bg-[rgba(24,26,48,0.46)]">
                 {playing ? (
                   <span className="flex items-end gap-[2px]">
                     {[0, 1, 2].map((i) => (

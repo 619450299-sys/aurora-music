@@ -15,7 +15,7 @@ use crate::download::{self, DownloadSettings, DownloadTask, Quality, QueueStats,
     CoverArt, TrackMeta};
 use crate::lrc::{self, ParsedLyrics};
 use crate::media;
-use crate::state::{new_id, now_ts, AppState, LibraryData, Snapshot, Song, LIBRARY_ID};
+use crate::state::{new_id, now_ts, AppState, LibraryData, Snapshot, Song, LIBRARY_ID, ONLINE_ID};
 
 static BUSY_SCAN: AtomicBool = AtomicBool::new(false);
 
@@ -355,7 +355,7 @@ pub fn remove_songs(state: State<'_, AppState>, ids: Vec<String>) -> Snapshot {
 #[tauri::command]
 pub fn set_current(state: State<'_, AppState>, id: String) -> Snapshot {
     state.write(|d: &mut LibraryData| {
-        if id == LIBRARY_ID || d.playlists.iter().any(|p| p.id == id) {
+        if id == LIBRARY_ID || id == ONLINE_ID || d.playlists.iter().any(|p| p.id == id) {
             d.current_id = id;
         }
     });
@@ -496,6 +496,11 @@ pub fn reorder_songs(
     dir_id: String,
     song_ids: Vec<String>,
 ) -> Snapshot {
+    // 虚拟「在线音乐」是 song.online 实时过滤视图，不是可写歌单。
+    // 即使前端误传也直接拒绝，绝不把子集顺序写回全局 songs。
+    if dir_id == ONLINE_ID {
+        return state.snapshot();
+    }
     const LIBRARY: &str = "__library__";
     state.write(|d| {
         // 目标数组：全部音乐 → songs；否则歌单的 song_ids
@@ -1058,6 +1063,21 @@ pub async fn music_search(
     })
     .await
     .map_err(|e| format!("搜索任务异常: {e}"))
+}
+
+/// 当前热歌榜：只返回「歌名 + 歌手」，点击后由搜索页自行填入并搜索。
+///
+/// 🔴 不经过 `download` / `online`：榜单只做发现，不产生下载任务，
+///    也不把歌曲加进列表。单平台失败在结果里标记，不向上抛。
+#[tauri::command]
+pub async fn music_charts(
+    state: State<'_, AppState>,
+    force: bool,
+) -> Result<crate::charts::ChartResponse, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::charts::load_or_refresh(&dir, force))
+        .await
+        .map_err(|e| format!("热歌榜任务异常: {e}"))?
 }
 
 /// 把搜索结果的 `source_id + track_id` 换成完整曲目，交给 `download_enqueue`。

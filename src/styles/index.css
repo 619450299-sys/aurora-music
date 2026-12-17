@@ -902,3 +902,21 @@ input[type="range"].slider:active::-webkit-slider-thumb {
   border-color: rgba(255, 255, 255, 0.12) !important;
   box-shadow: 0 24px 48px -24px rgba(0, 0, 0, 0.85) !important;
 }
+
+/* 暗黑主题：小封面缩略图的边缘柔化。
+   命中队列 SongAvatar（queue-cover）和搜索/导入结果的缩略图（blend-cover）；
+   不动播放栏大封面 / 悬停卡 / 其他主题。
+   - ring-white/70 没进上面的 night 覆盖表，0.7 的白边是「硬贴上去」的主因 → 压到 0.1
+   - 图片轻压亮度/饱和度，降低与深色玻璃行背景的明度断层
+   - 边缘做一圈很浅的羽化（mid-edge 仍接近不透明，只软化四角），
+     让行背景从角落自然透出；mask 不被 WebView2 支持时前两条仍生效 */
+[data-accent="night"] .queue-cover,
+[data-accent="night"] .blend-cover {
+  --tw-ring-color: rgba(255, 255, 255, 0.1) !important;
+}
+[data-accent="night"] .queue-cover img,
+[data-accent="night"] .blend-cover img {
+  filter: brightness(0.88) saturate(0.92);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 50%, rgba(0, 0, 0, 0.86) 72%, transparent 96%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 50%, rgba(0, 0, 0, 0.86) 72%, transparent 96%);
+}

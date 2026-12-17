@@ -1,4 +1,4 @@
-import { ArrowRight, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Subtitles, Volume1, Volume2, VolumeX, Cloud } from "lucide-react";
+import { ArrowRight, Download, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Subtitles, Volume1, Volume2, VolumeX, Cloud } from "lucide-react";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { AlbumArt } from "./AlbumArt";
@@ -219,7 +219,13 @@ export function NowPlaying({ onOpenDownload, onOpenSettings }: Props) {
                 详细原因与设备格式仍在设置 → 音频输出里 */}
             <BitPerfectPill />
             <span className="ml-auto hidden items-center gap-2 xl:flex">
-              <Button size="xs" variant="soft" onClick={(e) => onOpenDownload(e.currentTarget)}>
+              <Button
+                size="xs"
+                variant="ghost"
+                className="border border-[var(--line)]"
+                onClick={(e) => onOpenDownload(e.currentTarget)}
+              >
+                <Download size={12} strokeWidth={2.1} />
                 网络导入
               </Button>
             </span>

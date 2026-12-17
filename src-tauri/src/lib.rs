@@ -1,6 +1,7 @@
 mod audio;
 mod audio_meta;
 mod boot_sound;
+mod charts;
 mod commands;
 mod download;
 mod logger;
@@ -205,6 +206,7 @@ pub fn run() {
             commands::app_version,
             commands::resolve_link,
             commands::music_search,
+            commands::music_charts,
             commands::open_external,
             commands::credential_status,
             commands::credential_save,

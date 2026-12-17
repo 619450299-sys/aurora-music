@@ -71,7 +71,8 @@ pub fn default_rules() -> Value {
                     "streamBatch": "https://music.163.com/api/song/enhance/player/url/v1?ids={ids}&level={level}&encodeType=flac",
                     "streamEapi": "https://interface3.music.163.com/eapi/song/enhance/player/url/v1",
                     "outer": "https://music.163.com/song/media/outer/url?id={id}.mp3",
-                    "lyric": "https://music.163.com/api/song/lyric?os=pc&id={id}&lv=-1&kv=-1&tv=-1"
+                    "lyric": "https://music.163.com/api/song/lyric?os=pc&id={id}&lv=-1&kv=-1&tv=-1",
+                    "hotChart": "https://music.163.com/api/playlist/detail?id={id}"
                 },
                 "levelMap": {
                     "master": "jymaster",
@@ -90,6 +91,8 @@ pub fn default_rules() -> Value {
                     "search": "https://songsearch.kugou.com/song_search_v2?keyword={query}&page=1&pagesize={limit}&platform=WebFilter&userid=0&clientver=2000&iscorrection=1&privilege_filter=0",
                     "stream": "https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash={hash}",
                     "share": "https://m.kugou.com/share/song.html?chain={chain}",
+                    // 榜单是 HTML 页，features 里带歌名/歌手，不需要额外签名。
+                    "hotChart": "https://www.kugou.com/yy/rank/home/1-8888.html?from=rank",
                     "lyricSearch": "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&hash={hash}",
                     "lyricFetch": "https://lyrics.kugou.com/download?ver=1&client=pc&id={lid}&accesskey={key}&fmt=lrc"
                 },
@@ -101,6 +104,8 @@ pub fn default_rules() -> Value {
                     "search": "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key={query}&format=json&g_tk=5381&loginUin=0&hostUin=0&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0",
                     "detail": "https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?songmid={mids}&platform=yqq&format=json",
                     "vkey": "https://u.y.qq.com/cgi-bin/musicu.fcg",
+                    // topId=26 是 QQ 音乐热歌榜；data 由 Rust 侧拼好再 urlencode。
+                    "hotChart": "https://u.y.qq.com/cgi-bin/musicu.fcg?data={data}",
                     "lyric": "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_yqq.fcg?songmid={mid}&platform=yqq&format=json&nobase64=0"
                 },
                 "constants": { "guid": "0", "g_tk": "5381", "platform": "20" },

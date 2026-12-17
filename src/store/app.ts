@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { api } from "@/lib/api";
 import { applyAccent } from "@/lib/theme";
-import { LIBRARY_ID, type Playlist, type Snapshot, type Song } from "@/lib/types";
+import { LIBRARY_ID, ONLINE_ID, type Playlist, type Snapshot, type Song } from "@/lib/types";
 import { usePlayer } from "./player";
 import { useSettings } from "./settings";
 import { toast } from "./toast";
@@ -152,6 +152,7 @@ export const useApp = create<AppState>((set, get) => ({
   songsOf(dirId) {
     const { songs, playlists } = get();
     if (!dirId || dirId === LIBRARY_ID) return songs;
+    if (dirId === ONLINE_ID) return songs.filter((s) => Boolean(s.online));
     const pl = playlists.find((p) => p.id === dirId);
     if (!pl) return [];
     const map = new Map(songs.map((s) => [s.id, s]));
@@ -161,6 +162,7 @@ export const useApp = create<AppState>((set, get) => ({
   dirName(dirId) {
     const id = dirId ?? get().currentId;
     if (!id || id === LIBRARY_ID) return "全部音乐";
+    if (id === ONLINE_ID) return "在线音乐";
     return get().playlists.find((p) => p.id === id)?.name ?? "全部音乐";
   },
 

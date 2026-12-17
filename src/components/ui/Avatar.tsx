@@ -22,6 +22,9 @@ import { cn, hashHue } from "@/lib/utils";
 interface AvatarCtx {
   failed: boolean;
   setFailed(v: boolean): void;
+  /** 图片已成功解码：此时把兜底藏掉，避免半图半字叠在一起 */
+  loaded: boolean;
+  setLoaded(v: boolean): void;
 }
 
 const Ctx = createContext<AvatarCtx | null>(null);
@@ -42,8 +45,9 @@ export function Avatar({
   style?: CSSProperties;
 }) {
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   return (
-    <Ctx.Provider value={{ failed, setFailed }}>
+    <Ctx.Provider value={{ failed, setFailed, loaded, setLoaded }}>
       <span
         className={cn(
           "relative inline-flex shrink-0 items-center justify-center overflow-hidden",
@@ -69,15 +73,16 @@ export function AvatarImage({
   className?: string;
   draggable?: boolean;
 }) {
-  const { failed, setFailed } = useAvatar();
-  // src 变了要重置失败态，否则换了封面还一直显示兜底
+  const { failed, setFailed, setLoaded } = useAvatar();
+  // src 变了要重置失败/成功态，否则换了封面还一直显示旧状态
   const prev = useRef(src);
   useEffect(() => {
     if (prev.current !== src) {
       prev.current = src;
       setFailed(false);
+      setLoaded(false);
     }
-  }, [src, setFailed]);
+  }, [src, setFailed, setLoaded]);
 
   if (!src || failed) return null;
   return (
@@ -85,8 +90,14 @@ export function AvatarImage({
       src={src}
       alt={alt ?? ""}
       draggable={draggable}
-      onError={() => setFailed(true)}
-      className={cn("h-full w-full object-cover", className)}
+      onError={() => {
+        setFailed(true);
+        setLoaded(false);
+      }}
+      onLoad={() => setLoaded(true)}
+      // 🔴 必须绝对定位：图片和兜底是兄弟节点，若都走 flex 常规流，
+      // 28px 容器会被两等分 —— 半张封面 + 半首字母（用户实测截图）。
+      className={cn("absolute inset-0 z-10 h-full w-full object-cover", className)}
     />
   );
 }
@@ -107,7 +118,7 @@ export function AvatarFallback({
   /** 没有标题时用图标兜底 */
   icon?: ReactNode;
 }) {
-  const { failed } = useAvatar();
+  const { failed, loaded } = useAvatar();
   const text = typeof children === "string" && children.trim() ? children : (seed ?? "");
   const letter = firstLetter(text);
   const hue = hashHue(text || "aurora", 60, 232);
@@ -115,8 +126,11 @@ export function AvatarFallback({
   return (
     <span
       className={cn(
-        "flex h-full w-full select-none items-center justify-center",
+        // 图片和兜底叠在同一格里；图片解码成功后兜底透明但保留在 DOM 中，
+        // 万一图片后续解码失败（onError）还能立刻露出来。
+        "absolute inset-0 flex h-full w-full select-none items-center justify-center transition-opacity duration-150",
         "text-white/92",
+        loaded && !failed && "opacity-0",
         className
       )}
       style={{

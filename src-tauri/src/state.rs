@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub const LIBRARY_ID: &str = "__library__";
+/// 虚拟「在线音乐」歌单：按 `Song.online` 实时过滤，不落盘为真实歌单
+pub const ONLINE_ID: &str = "__online__";
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -109,7 +111,7 @@ pub struct LibraryData {
 
 impl LibraryData {
     pub fn ensure_current(&mut self) {
-        if self.current_id == LIBRARY_ID {
+        if self.current_id == LIBRARY_ID || self.current_id == ONLINE_ID {
             return;
         }
         if !self.playlists.iter().any(|p| p.id == self.current_id) {
@@ -129,6 +131,9 @@ impl LibraryData {
     pub fn songs_of(&self, dir_id: &str) -> Vec<Song> {
         if dir_id == LIBRARY_ID || dir_id.is_empty() {
             return self.songs.clone();
+        }
+        if dir_id == ONLINE_ID {
+            return self.songs.iter().filter(|s| s.online.is_some()).cloned().collect();
         }
         match self.playlists.iter().find(|p| p.id == dir_id) {
             Some(pl) => pl
@@ -585,6 +590,7 @@ mod tests {    use super::*;
                 duration: 1000,
                 lrc_path: String::new(),
                 added_at: 0,
+                online: None,
             });
         });
         st.save_library();

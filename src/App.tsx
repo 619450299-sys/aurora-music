@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 import { AmbientBackground } from "@/components/AmbientBackground";
-import { DownloadDialog } from "@/components/DownloadDialog";
+import { DownloadDialog, type DownloadTab } from "@/components/DownloadDialog";
 import { EnrichDialog } from "@/components/EnrichDialog";
 import { HealthDialog } from "@/components/HealthDialog";
 import { EffectsPanel } from "@/components/EffectsPanel";
@@ -53,6 +53,8 @@ export default function App() {
   };
   const closeAchievements = () => setAchievementsOpen(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
+  /** 本次打开网络导入落在哪个页签（在线音乐空态会直达 search） */
+  const [downloadTab, setDownloadTab] = useState<DownloadTab>("search");
   // 抓取器：要补的歌曲 id（空数组 = 整库）
   const [enrich, setEnrich] = useState<{ open: boolean; ids: string[] }>({
     open: false,
@@ -74,8 +76,9 @@ export default function App() {
   const downloadAnchor = useRef<HTMLElement | null>(null);
 
   /** 打开网络导入。anchor = 触发按钮，弹窗以它为锚点长出来 */
-  const openDownload = (anchor?: HTMLElement) => {
+  const openDownload = (anchor?: HTMLElement, tab: DownloadTab = "search") => {
     if (anchor) downloadAnchor.current = anchor;
+    setDownloadTab(tab);
     setDownloadOpen(true);
   };
 
@@ -732,6 +735,7 @@ export default function App() {
       <DownloadDialog
         anchor={downloadAnchor.current}
         open={downloadOpen}
+        initialTab={downloadTab}
         onClose={() => setDownloadOpen(false)}
       />
       <EnrichDialog

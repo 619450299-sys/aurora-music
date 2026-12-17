@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   CloudOff,
   History,
@@ -10,15 +11,28 @@ import {
   TimerOff,
   TriangleAlert,
   Download,
+  Flame,
   Headphones,
+  RefreshCw,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { api } from "@/lib/api";
 import { useRemoteCover } from "@/lib/cover";
 import { formatTime } from "@/lib/format";
 import {
   QUALITY_LABEL,
+  type ChartPlatform,
+  type ChartResponse,
+  type ChartSong,
   type Quality,
   type SearchResponse,
   type SearchResult,
@@ -68,13 +82,18 @@ type Phase = "idle" | "searching" | "done";
 
 interface Props {
   preferred: Quality;
-  /** 选中某条结果 → 交给下载队列 */
-  onDownload(result: SearchResult): Promise<void> | void;
+  /** 弹窗没打开时不要发榜单请求 */
+  active?: boolean;
+  /**
+   * 选中某条结果 → 交给下载队列。
+   * `fromChart` = 这次搜索由榜单进入；此时调用方不要自动切到队列页。
+   */
+  onDownload(result: SearchResult, fromChart: boolean): Promise<void> | void;
   /** 在线收听：预检真能播后加入歌曲列表（缓存到本地） */
   onListen(result: SearchResult): Promise<void> | void;
 }
 
-export function SearchPanel({ preferred, onDownload, onListen }: Props) {
+export function SearchPanel({ preferred, active = true, onDownload, onListen }: Props) {
   const [query, setQuery] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
   const [resp, setResp] = useState<SearchResponse | null>(null);
@@ -85,6 +104,35 @@ export function SearchPanel({ preferred, onDownload, onListen }: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+
+  // 热榜是只读发现入口：加载失败只影响这块空态，不影响搜索/下载/在线播放。
+  const [charts, setCharts] = useState<ChartResponse | null>(null);
+  const [chartsBusy, setChartsBusy] = useState(false);
+  const [chartTab, setChartTab] = useState("netease");
+  const [chartsError, setChartsError] = useState("");
+  const chartScrollTop = useRef(0);
+  const chartScrollLock = useRef(false);
+  const chartListRef = useRef<HTMLDivElement>(null);
+  /** 本次搜索是否由榜单触发：决定下载后是否留在结果页。 */
+  const fromChartRef = useRef(false);
+
+  const loadCharts = useCallback(async (force: boolean) => {
+    setChartsBusy(true);
+    setChartsError("");
+    try {
+      const r = await api.musicCharts(force);
+      setCharts(r);
+    } catch (e) {
+      // 榜单不是核心链路：失败只留一行提示，绝不影响搜索。
+      setChartsError(String(e));
+    } finally {
+      setChartsBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (active) void loadCharts(false);
+  }, [active, loadCharts]);
 
   // 点搜索框以外的地方就收起历史
   useEffect(() => {
@@ -102,9 +150,16 @@ export function SearchPanel({ preferred, onDownload, onListen }: Props) {
   }, [historyOpen]);
 
   const run = useCallback(
-    async (q: string) => {
+    async (q: string, fromChart = false) => {
       const text = q.trim();
       if (!text) return;
+      fromChartRef.current = fromChart;
+      // 榜单 DOM 即将卸载；先记下滚动位置，返回时才能「原样」恢复。
+      // 卸载瞬间浏览器会把 scrollTop 清成 0，所以锁定写入，别让 0 覆盖记录。
+      if (chartListRef.current) {
+        chartScrollTop.current = chartListRef.current.scrollTop;
+        chartScrollLock.current = true;
+      }
       setPhase("searching");
       setError("");
       setSelected(-1);
@@ -146,7 +201,7 @@ export function SearchPanel({ preferred, onDownload, onListen }: Props) {
       const key = `${r.sourceId}:${r.trackId}`;
       setBusyId(key);
       try {
-        await onDownload(r);
+        await onDownload(r, fromChartRef.current);
       } finally {
         setBusyId(null);
       }
@@ -171,6 +226,33 @@ export function SearchPanel({ preferred, onDownload, onListen }: Props) {
   );
 
   const failed = resp?.sources.filter((s) => s.state === "timeout" || s.state === "error") ?? [];
+
+  /**
+   * 回到榜单：只清空搜索态，榜单数据 / 平台标签 / 滚动位置全部保留。
+   * 这样用户可以从同一位置继续点下一首，反复对照添加在线或下载。
+   */
+  const backToCharts = useCallback(() => {
+    setQuery("");
+    setPhase("idle");
+    setResp(null);
+    setError("");
+    setSelected(-1);
+    setHistoryOpen(false);
+    setBusyId(null);
+    setListenBusyId("");
+    fromChartRef.current = false;
+  }, []);
+
+  // 榜单 DOM 在搜索时卸载；回到 idle 后把滚动位置放回去。
+  useLayoutEffect(() => {
+    if (phase === "idle" && chartListRef.current) {
+      chartListRef.current.scrollTop = chartScrollTop.current;
+      // 恢复完成后才允许 onScroll 继续记录，避免卸载前的 0 回写。
+      requestAnimationFrame(() => {
+        chartScrollLock.current = false;
+      });
+    }
+  }, [phase]);
 
   return (
     // 高度靠自身撑开：ScrollBody 是滚动容器而非 flex 父级，
@@ -285,33 +367,56 @@ export function SearchPanel({ preferred, onDownload, onListen }: Props) {
 
       {/* 结果区：高度跟弹窗对齐，条数少时下方是列表底而非整片空白 */}
       <div className="mt-2 flex min-h-0 flex-1 flex-col">
+        {/* 所有结果态都能一键回榜；榜单数据/标签/滚动位置不重置 */}
+        {phase !== "idle" && (
+          <div className="mb-1.5 flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={backToCharts}
+              className="pill flex h-7 items-center gap-1 px-2.5 text-[10.5px]"
+            >
+              <ArrowLeft size={11} />
+              返回榜单
+            </button>
+            <span className="truncate text-[10px] text-ink-3">
+              {fromChartRef.current ? "继续对照榜单添加歌曲" : "可返回热歌榜继续找歌"}
+            </span>
+          </div>
+        )}
+
         <AnimatePresence mode="wait" initial={false}>
-          {/* 还没搜过：给一句引导 + 示例词。内容区高度是固定的，
-              否则这里会是一大片空白 */}
+          {/* 还没搜过：展示各平台热歌榜。只做「发现 → 填入搜索框」，
+              不接下载队列，也不碰在线播放列表。 */}
           {phase === "idle" && !query.trim() && (
             <motion.div
               key="idle"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="flex flex-1 flex-col items-center justify-center gap-2 py-10 text-center"
+              className="flex min-h-0 flex-1 flex-col"
             >
-              <Music4 size={22} className="text-ink-3/45" strokeWidth={1.6} />
-              <p className="text-[12px] font-medium text-ink-2">输入歌名或歌手开始搜索</p>
-              <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5">
-                {["晴天", "周杰伦", "陈奕迅 十年"].map((k) => (
-                  <button
-                    key={k}
-                    className="pill h-6 px-2 text-[10.5px]"
-                    onClick={() => {
-                      setQuery(k);
-                      void run(k);
-                    }}
-                  >
-                    {k}
-                  </button>
-                ))}
-              </div>
+              <HotCharts
+                charts={charts}
+                busy={chartsBusy}
+                error={chartsError}
+                tab={chartTab}
+                listRef={chartListRef}
+                initialScrollTop={chartScrollTop.current}
+                onScrollTop={(top) => {
+                  if (!chartScrollLock.current) chartScrollTop.current = top;
+                }}
+                onTab={setChartTab}
+                onRefresh={() => void loadCharts(true)}
+                onPick={(song) => {
+                  setQuery(song.query);
+                  setHistoryOpen(false);
+                  void run(song.query, true);
+                }}
+                onExample={(k) => {
+                  setQuery(k);
+                  void run(k);
+                }}
+              />
             </motion.div>
           )}
 
@@ -409,6 +514,183 @@ export function SearchPanel({ preferred, onDownload, onListen }: Props) {
   );
 }
 
+// ---------------------------------------------------------------- 当前热歌榜
+
+const CHART_TABS: { id: string; label: string }[] = [
+  { id: "netease", label: "网易云" },
+  { id: "kugou", label: "酷狗" },
+  { id: "qqmusic", label: "QQ 音乐" },
+];
+
+function HotCharts({
+  charts,
+  busy,
+  error,
+  tab,
+  listRef,
+  initialScrollTop,
+  onScrollTop,
+  onTab,
+  onRefresh,
+  onPick,
+  onExample,
+}: {
+  charts: ChartResponse | null;
+  busy: boolean;
+  error: string;
+  tab: string;
+  listRef: RefObject<HTMLDivElement>;
+  initialScrollTop: number;
+  onScrollTop(top: number): void;
+  onTab(id: string): void;
+  onRefresh(): void;
+  onPick(song: ChartSong): void;
+  onExample(keyword: string): void;
+}) {
+  // AnimatePresence 切换后榜单是「晚挂载」的，父级 layout effect 拿不到 ref；
+  // 这里在榜单列表真正挂载的第一帧恢复滚动位置。
+  useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = initialScrollTop;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const platforms = charts?.platforms ?? [];
+  const active: ChartPlatform | undefined =
+    platforms.find((p) => p.sourceId === tab) ?? platforms[0];
+  const songs = active?.songs ?? [];
+  const updated = charts?.fetchedAtMs
+    ? new Date(charts.fetchedAtMs).toLocaleTimeString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* 标题 / 状态 / 刷新：榜单只读，刷新只重写缓存，不碰下载与播放 */}
+      <div className="flex items-center gap-1.5">
+        <Flame size={14} className="shrink-0 text-accent-deep" strokeWidth={2} />
+        <span className="text-[12px] font-semibold text-ink">当前热歌</span>
+        {(charts?.stale || error) && (
+          <Badge tone="warn" title={error || "部分平台展示的是缓存"}>
+            缓存
+          </Badge>
+        )}
+        {updated && <span className="text-[10px] tabular-nums text-ink-3">{updated} 更新</span>}
+        <button
+          type="button"
+          title="重新拉取热歌榜"
+          disabled={busy}
+          onClick={onRefresh}
+          className="ml-auto flex h-6 items-center gap-1 rounded-[8px] px-1.5 text-[10px] font-medium text-ink-3 transition-colors hover:bg-white/70 hover:text-ink disabled:opacity-50"
+        >
+          <RefreshCw size={11} className={busy ? "animate-spin" : ""} />
+          刷新
+        </button>
+      </div>
+
+      {/* 分平台榜：只切数据源，不融合排名 */}
+      <div className="mt-2 flex items-center gap-1">
+        {CHART_TABS.map((t) => {
+          const p = platforms.find((x) => x.sourceId === t.id);
+          return (
+            <button
+              key={t.id}
+              type="button"
+              className="pill h-7 gap-1 px-2.5 text-[10.5px]"
+              data-active={(active?.sourceId ?? tab) === t.id}
+              onClick={() => onTab(t.id)}
+            >
+              {t.label}
+              {p && p.state !== "ok" && <span className="text-[9px] opacity-70">!</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 榜单项：点击 = 填入搜索框 + 立即搜索；没有下载/播放按钮 */}
+      <div
+        ref={listRef}
+        onScroll={(e) => onScrollTop(e.currentTarget.scrollTop)}
+        className="dialog-scroll mt-2 min-h-0 flex-1 overflow-y-auto pr-0.5"
+      >
+        {busy && !charts ? (
+          <div className="flex flex-col gap-1.5">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="flex items-center gap-2.5 rounded-[11px] bg-white/35 px-2.5 py-2"
+                style={{ opacity: 1 - i * 0.16 }}
+              >
+                <div className="h-2.5 w-4 animate-pulse rounded bg-white/80" />
+                <div className="h-2.5 w-1/3 animate-pulse rounded bg-white/80" />
+              </div>
+            ))}
+          </div>
+        ) : songs.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            {active.state !== "ok" && (
+              <p className="rounded-[9px] bg-[rgba(192,138,46,0.12)] px-2 py-1 text-[10px] font-medium text-[#8A6114]">
+                {active.message} · 展示上次结果
+              </p>
+            )}
+            <p className="px-1 text-[10px] font-medium text-ink-3">
+              {active.chartName || "热歌榜"} · 点击填入并搜索
+            </p>
+            {songs.map((s) => (
+              <button
+                key={`${active.sourceId}:${s.rank}:${s.title}`}
+                type="button"
+                title={`搜索「${s.query}」`}
+                onClick={() => onPick(s)}
+                className="group flex items-center gap-2.5 rounded-[11px] bg-white/38 px-2.5 py-[7px] text-left transition-colors hover:bg-white/75"
+              >
+                <span
+                  className={cn(
+                    "w-5 shrink-0 text-[11px] font-semibold tabular-nums",
+                    s.rank <= 3 ? "text-accent-deep" : "text-ink-3"
+                  )}
+                >
+                  {String(s.rank).padStart(2, "0")}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12px] font-semibold text-ink">{s.title}</span>
+                  <span className="block truncate text-[10px] font-medium text-ink-2">
+                    {s.artist || "未知歌手"}
+                  </span>
+                </span>
+                <Search
+                  size={12}
+                  className="shrink-0 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100"
+                />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+            <Music4 size={22} className="text-ink-3/45" strokeWidth={1.6} />
+            <p className="text-[12px] font-medium text-ink-2">
+              {error || active?.message || "当前平台暂无榜单"}
+            </p>
+            <p className="text-[10.5px] text-ink-3">输入歌名或歌手开始搜索，或试试：</p>
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {["晴天", "周杰伦", "陈奕迅 十年"].map((k) => (
+                <button key={k} className="pill h-6 px-2 text-[10.5px]" onClick={() => onExample(k)}>
+                  {k}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <p className="mt-1.5 shrink-0 text-[9.5px] leading-snug text-ink-3">
+        榜单仅用于发现歌曲：填入搜索框后按现有音源搜索，不会直接下载或加入播放列表。
+      </p>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- 单条结果
 
 function ResultRow({
@@ -448,7 +730,7 @@ function ResultRow({
       className={noAudio ? "opacity-60" : undefined}
     >
       {/* 封面缩略图 */}
-      <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[9px] bg-[linear-gradient(150deg,var(--accent-soft),rgba(255,255,255,0.7))]">
+      <div className="blend-cover relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[9px] bg-[linear-gradient(150deg,var(--accent-soft),rgba(255,255,255,0.7))]">
         {cover.url ? (
           <img src={cover.url} alt="" className="h-full w-full object-cover" draggable={false} />
         ) : (

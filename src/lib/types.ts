@@ -263,6 +263,35 @@ export interface SearchResponse {
   elapsedMs: number;
 }
 
+// ---- 当前热歌榜（只读发现入口，不接入下载/在线播放）----
+
+export interface ChartSong {
+  rank: number;
+  title: string;
+  artist: string;
+  /** 点击后填进搜索框的关键词（只用歌名） */
+  query: string;
+}
+
+export type ChartState = "ok" | "error" | "timeout";
+
+export interface ChartPlatform {
+  sourceId: string;
+  sourceName: string;
+  chartName: string;
+  state: ChartState;
+  message: string;
+  songs: ChartSong[];
+  elapsedMs: number;
+}
+
+export interface ChartResponse {
+  platforms: ChartPlatform[];
+  fetchedAtMs: number;
+  /** 有平台更新失败、展示的是缓存 */
+  stale: boolean;
+}
+
 // ---- 音源账号 ----
 
 export interface CredentialField {
@@ -336,6 +365,8 @@ export interface LyricBroadcast {
 }
 
 export const LIBRARY_ID = "__library__";
+/** 虚拟「在线音乐」歌单：按 song.online 实时过滤，不落盘为真实歌单 */
+export const ONLINE_ID = "__online__";
 
 // ---- 删除本地文件 ----
 

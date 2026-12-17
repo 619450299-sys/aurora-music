@@ -3,6 +3,7 @@
  * 不会进入正式构建的产物）。
  */
 import type {
+  ChartResponse,
   CoverArt,
   CredentialStatus,
   DownloadSettings,
@@ -640,6 +641,33 @@ export const api = {
         { sourceId: "qqmusic", sourceName: "QQ音乐", state: "error", message: "接口已变更", count: 0, elapsedMs: 90 },
       ],
       elapsedMs: 430,
+    };
+  },
+  musicCharts: async (): Promise<ChartResponse> => {
+    await wait(180);
+    const songs = ["晴天", "白日梦见", "小熊", "一眼万年", "成全", "稻香", "海阔天空", "起风了"];
+    const mk = (sourceId: string, sourceName: string, chartName: string) => ({
+      sourceId,
+      sourceName,
+      chartName,
+      state: "ok" as const,
+      message: "8 首",
+      elapsedMs: 120,
+      songs: songs.map((title, i) => ({
+        rank: i + 1,
+        title,
+        artist: i % 2 === 0 ? "周杰伦" : "群星",
+        query: title,
+      })),
+    });
+    return {
+      platforms: [
+        mk("netease", "网易云音乐", "热歌榜"),
+        mk("kugou", "酷狗音乐", "TOP500 热歌榜"),
+        mk("qqmusic", "QQ 音乐", "热歌榜"),
+      ],
+      fetchedAtMs: Date.now(),
+      stale: false,
     };
   },
   resolveTrack: async (sourceId: string, trackId: string): Promise<RemoteSong> => ({
